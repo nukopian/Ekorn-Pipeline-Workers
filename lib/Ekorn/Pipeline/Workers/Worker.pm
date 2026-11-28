@@ -14,7 +14,7 @@ our $VERSION = 'v0.1.0';
 
 # A worker: a new perl, run as
 #
-#   perl -I... -MEkorn::Pipeline::Workers::Worker -e 'Ekorn::Pipeline::Workers::Worker::run()' PORT TOKEN
+#   perl -I... -e 'require Ekorn::Pipeline::Workers::Worker; Ekorn::Pipeline::Workers::Worker::run()' PORT TOKEN
 #
 # It connects to the parent, says who it is, takes its setup, loads the
 # functions it names, runs init, and says it's ready; then takes a
@@ -114,6 +114,13 @@ What runs in each worker of L<Ekorn::Pipeline::Workers>' pool, a fresh
 perl the pool starts: C<run> connects back to the program, is set up,
 and runs the named function for each value it's sent. Nothing here is
 for callers, and it may change in any release.
+
+=head1 FUNCTIONS
+
+=head2 run
+
+What a worker runs, as the pool starts it, given the port and token on
+its command line.
 
 =head1 AUTHOR
 

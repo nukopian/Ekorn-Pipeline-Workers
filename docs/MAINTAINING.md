@@ -7,12 +7,29 @@ distribution's name in place of Ekorn-Pipeline's. What differs:
 
 - **Its decisions** are in Ekorn-Pipeline's record of 2026-0065, not
   here.
-- **Its tests** run with `prove`, from this directory, with Ekorn's
-  `lib` beside it until Ekorn::Pipeline v0.5.x is installed. They need
-  nothing from CPAN but the test modules:
+- **Its libraries** are `perl-<version>@ekorn-pipeline-workers`, one for
+  each Perl Ekorn uses, with this `cpanfile`'s modules, Ekorn::Pipeline
+  from CPAN among them. To fill one afresh:
 
   ```sh
-  perlbrew exec --with perl-5.36.3@ekorn-pipeline prove -Ilib -I../Ekorn-Pipeline/lib t
+  perlbrew exec --with perl-5.36.3@ekorn-pipeline-workers cpanm -n --installdeps --with-develop .
+  ```
+
+- **Its tests** run with `prove`, from this directory. They need nothing
+  from CPAN but Ekorn::Pipeline and the test modules:
+
+  ```sh
+  perlbrew exec --with perl-5.36.3@ekorn-pipeline-workers prove -l t xt
+  ```
+
+  To try a change to Ekorn::Pipeline before it's on CPAN, put its
+  working copy first, with `-I../Ekorn-Pipeline/lib`.
+- **Coverage** has floors in `scripts/coverage`, below 100% for what
+  only the system failing, or Windows, reaches, as the script says. Its
+  arguments go to `prove`:
+
+  ```sh
+  perlbrew exec --with perl-5.36.3@ekorn-pipeline-workers scripts/coverage
   ```
 
 - **What it costs** is measured by `scripts/benchmark`: the speed-up for
@@ -20,6 +37,16 @@ distribution's name in place of Ekorn-Pipeline's. What differs:
   cost. Run it before and after a change to the pool.
 - **DBIx-Squirrel's checks** run in CI from its commit; when its session
   sends a newer one, the workflow's `ref` changes.
-- **There are no generated manuals** and no `xt/` yet.
+- **There are no generated manuals.** `xt/` has the POD's spelling, as
+  Minilla's release test checks it.
+- **Installed in other libraries:** Iain had the distribution installed
+  in the `ekorn-pipeline` and `dbix-squirrel-2` libraries, from this
+  working copy, before its first release. Until then, install it there
+  again after a change, and tell DBIx-Squirrel's session:
+
+  ```sh
+  perlbrew exec --with perl-5.36.3@dbix-squirrel-2 cpanm -n .
+  ```
+
 
 When it stands alone, this file takes its own steps.

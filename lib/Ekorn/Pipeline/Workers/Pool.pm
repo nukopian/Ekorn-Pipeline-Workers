@@ -168,12 +168,15 @@ sub _start ($self) {
         Listen    => 128, LocalAddr => '127.0.0.1',
         LocalPort => 0,   Proto     => 'tcp',
     ) or croak "in_workers can't listen for its workers: $!";
-    my $port    = $listener->sockport;
-    my $token   = join '', map { sprintf '%04x', int rand 65536 } 1 .. 8;
+    my $port  = $listener->sockport;
+    my $token = join '', map { sprintf '%04x', int rand 65536 } 1 .. 8;
+    # The worker's module is loaded by its -e code, not by -M, so that
+    # what PERL5OPT asks for, which perl takes after the command line's
+    # switches, such as Devel::Cover, is loaded first.
     my @command = (
         $^X, (map { "-I$_" } grep { !ref } @INC),
-        '-MEkorn::Pipeline::Workers::Worker', '-e',
-        'Ekorn::Pipeline::Workers::Worker::run()',
+        '-e',
+        'require Ekorn::Pipeline::Workers::Worker; Ekorn::Pipeline::Workers::Worker::run()',
         $port, $token,
     );
     STDOUT->flush;
@@ -243,6 +246,8 @@ __END__
 
 =encoding utf8
 
+=for stopwords loopback
+
 =head1 NAME
 
 Ekorn::Pipeline::Workers::Pool - the pool of workers Ekorn::Pipeline::Workers' stages run on
@@ -253,6 +258,40 @@ For L<Ekorn::Pipeline::Workers>' own stages: a pool of workers, each a
 fresh perl on a loopback socket of its own, which takes values tagged
 by its caller, and gives back what each finished with, tagged. Nothing
 here is for callers, and it may change in any release.
+
+=head1 METHODS
+
+=head2 new
+
+    my $pool = Ekorn::Pipeline::Workers::Pool->new($n, $name, %options);
+
+A pool of C<$n> workers, none started, each to run the function named,
+set up as C<init>, C<init_args> and C<done> say.
+
+=head2 submit
+
+    $pool->submit($tag, $value, $where);
+
+Sends the value, tagged, with where it stands in its run, to a free
+worker, or queues it; starts the workers with the first value.
+
+=head2 in_flight
+
+How many values are queued or with a worker.
+
+=head2 poll
+
+    my @replies = $pool->poll($timeout);
+
+The replies ready within C<$timeout> seconds, or, with undef, at least
+one, if any's in flight: each C<[$tag, $kind, $payload]>.
+
+=head2 shut_down
+
+    $pool->shut_down($how);
+
+Ends the workers, however the run ended: an idle one runs C<done> and
+leaves; one still working is killed, unless the run was done.
 
 =head1 AUTHOR
 

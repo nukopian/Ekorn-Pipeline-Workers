@@ -49,9 +49,16 @@ our %REAPED;
 # Check the stage's arguments, and give back the block and the options
 # with the block, init and done as names, which is how the pool sends
 # them to its workers.
-sub _check_pool_args ($n, $block, $window, %options) {
+# The number of workers, checked first, as the window's default is made
+# from it.
+sub _check_n ($n) {
     croak 'Expected a number of workers of 1 or more'
         unless defined $n && $n =~ m( \A [1-9] \d* \z )x;
+    return;
+}
+
+
+sub _check_pool_args ($n, $block, $window, %options) {
     $block = _check_name(block => $block);
     croak 'Expected a window at least the number of workers' if $window < $n;
     for my $part (qw(init done)) {
@@ -100,6 +107,7 @@ sub in_workers_any ($n, $block, %options) {
 
 
 sub in_workers ($n, $block, %options) {
+    _check_n($n);
     my $window  = $options{window}  // 2 * $n;
     my $ordered = $options{ordered} // 1;
     ($block, %options) = _check_pool_args($n, $block, $window, %options);
@@ -186,6 +194,7 @@ sub in_workers ($n, $block, %options) {
 # rather than starting another. Keys are kept, with their results, for
 # the run.
 sub once_per ($key_of, $n, $block, %options) {
+    _check_n($n);
     my $window  = $options{window}  // 2 * $n;                            # keys in flight at most
     my $hold    = $options{hold}    // 1000;                              # values waiting, before we wait
     my $ordered = $options{ordered} // 1;
@@ -298,6 +307,8 @@ sub _where () {
 __END__
 
 =encoding utf8
+
+=for stopwords loopback ms macOS
 
 =head1 NAME
 

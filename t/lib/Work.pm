@@ -27,6 +27,8 @@ sub slow_first ($x) { sleep($x == 1 ? 0.5 : 0.02); return $x }
 
 sub bad_at_five ($x) { die "bad $x\n" if $x == 5; return $x }
 
+sub nap_bad_at_five ($x) { sleep 0.2; die "bad $x\n" if $x == 5; return $x }
+
 sub stop_at_four ($x) { return $x == 4 ? Stop('last') : $x }
 
 sub exits_at_two ($x) { CORE::exit(3) if $x == 2; return $x }
@@ -97,6 +99,41 @@ sub nested ($x) {
     return [
         Ekorn::Pipeline->new(Ekorn::Pipeline::Workers::in_workers(
             2, 'Work::times_ten',))->($x .. $x + 2)];
+}
+
+
+# For once_per: a key's lookup, logged to $log.PID, slow for PC1.
+sub slow_pc1 ($key, $log) {
+    open my $fh, '>>', "$log.$$" or die $!;
+    say { $fh } $key;
+    close $fh;
+    sleep($key eq 'PC1' ? 0.5 : 0.02);
+    return "geo:$key";
+}
+
+
+# For once_per: a key's lookup, logged, that takes a while.
+sub slow_lookup ($key, $log) {
+    open my $fh, '>>', "$log.$$" or die $!;
+    say { $fh } $key;
+    close $fh;
+    sleep 0.3;
+    return "geo:$key";
+}
+
+sub no_key_3 ($x) { die "no key $x\n" if $x == 3; return $x }
+
+sub slow_or_quick ($key) { sleep($key eq 'slow' ? 0.3 : 0); return $key }
+
+sub hundredfold ($x) { return $x * 100 }
+
+
+# A lookup that runs a once_per of its own: the stage nested in itself.
+sub nested_once_per ($k) {
+    require Ekorn::Pipeline::Workers;
+    my $inner = Ekorn::Pipeline->new(
+        Ekorn::Pipeline::Workers::once_per(sub { $_ % 2 }, 2, 'Work::hundredfold'));
+    return [$inner->($k, $k + 1)];
 }
 
 1;

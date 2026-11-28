@@ -64,7 +64,10 @@ When Iain says it stands alone, it takes a `ROADMAP.md`, records and a
   README is `README.pod`, `Changes` keeps an "Unreleased" heading, and a
   release does its own git steps, as Ekorn's `docs/MAINTAINING.md` says.
 - **Run everything with the library named,** never `perlbrew switch` or
-  `use`.
+  `use`: `perlbrew exec --with perl-5.36.3@ekorn-pipeline-workers ...`.
+  Iain made a library of that name for each Perl Ekorn uses, 5.36.3,
+  5.38.5, 5.40.5, 5.42.3 and 5.44.0, each with this `cpanfile`'s
+  modules, its develop ones included.
 
 ## Tests
 

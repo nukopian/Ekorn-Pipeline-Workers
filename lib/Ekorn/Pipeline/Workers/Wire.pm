@@ -69,6 +69,27 @@ and C<resolve> gives the code a C<'Module::function'> name names,
 loading its module if it must. Nothing here is for callers, and it may
 change in any release.
 
+=head1 FUNCTIONS
+
+=head2 write_frame
+
+    write_frame($socket, $frame)
+
+Writes the frame's length, then the frame. False if the socket's gone.
+
+=head2 read_frame
+
+    my $frame = read_frame($socket);
+
+The next frame, or undef once the socket's closed.
+
+=head2 resolve
+
+    my $code = resolve('Module::function');
+
+The code the name names, loading its module if it must; undef if
+there's none.
+
 =head1 AUTHOR
 
 Iain Campbell E<lt>cpanic@cpan.orgE<gt>
