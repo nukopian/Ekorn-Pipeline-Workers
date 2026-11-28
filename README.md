@@ -75,10 +75,4 @@ programming language system itself.
 ## Acknowledgements
 
 Designed and created by Iain Campbell, in collaboration with Claude,
-Anthropic's AI model. Claude prototyped the stages on forks, MCE and
-fresh perls, wrote the modules, their tests and their documentation,
-and tried them on Windows.
-DBIx-Squirrel's session checked its rows through the MCE and
-fresh-perl prototypes, on
-SQLite, PostgreSQL and MySQL, and its checks run in this distribution's
-CI.
+Anthropic's AI model.
