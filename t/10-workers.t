@@ -1,0 +1,230 @@
+use v5.36;
+use Test2::V0;
+use Test2::Plugin::NoWarnings;
+
+use File::Temp qw(tempdir);
+use FindBin    qw($Bin);
+use lib "$Bin/lib";
+use Time::HiRes qw(time);
+
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Tooling qw(:core :flow :sources :context source);
+use Ekorn::Pipeline::Workers qw(in_workers in_workers_any once_per);
+use Work;
+
+my $dir = tempdir(CLEANUP => 1);
+
+
+# Every worker started so far has been reaped, by waitpid's answer, kept
+# by the pool: kill 0 can't say on Windows, where a pid is soon
+# another process's. Each that wasn't is noted, with what waitpid said.
+sub all_reaped () {
+    my @not = grep { ($Ekorn::Pipeline::Workers::REAPED{$_} // 0) != $_ }
+        @Ekorn::Pipeline::Workers::FORKED;
+    note sprintf 'pid %s: waitpid said %s', $_,
+        $Ekorn::Pipeline::Workers::REAPED{$_} // 'nothing'
+        for @not;
+    return !@not;
+}
+
+
+# The lines the workers logged, each to $log.PID.
+sub logged ($log) {
+    return map {
+        open my $fh, '<', $_ or die $!;
+        map { chomp; $_ } <$fh>
+    } glob "$log.*";
+}
+
+
+subtest 'a block is a name, never code' => sub {
+    like dies {
+        in_workers(2, sub { 1 })
+    }, qr( Expected\ block\ to\ be\ the\ name\ of\ a\ function )x, 'code';
+    like dies { in_workers(2, 'Work::nothing_here') },
+        qr( there's\ no\ Work::nothing_here )x, 'a name of nothing';
+    like dies {
+        in_workers(2, 'Work::same', init => sub { 1 })
+    }, qr( Expected\ init\ to\ be\ the\ name )x, 'init';
+};
+
+subtest 'the block\'s results, in order' => sub {
+    is [Ekorn::Pipeline->new(in_workers(4, 'Work::jittery'))->(1 .. 40)],
+        [map { $_ * 10 } 1 .. 40], 'in order';
+    is [Ekorn::Pipeline->new(in_workers(3, 'Work::odd_dropped_even_twice'))
+            ->(1 .. 6)
+        ], [2, 2, 4, 4, 6, 6],
+        'drops and many';
+    ok all_reaped(), 'every worker reaped';
+};
+
+subtest 'in new perls, not this one' => sub {
+    my @got = Ekorn::Pipeline->new(in_workers(2, 'Work::whose'))->(1 .. 4);
+    ok !(grep { m( from\ $$ \z )x } @got), 'none from this process';
+};
+
+subtest 'faster, for work that waits' => sub {
+    my $start = time;
+    my @got   = Ekorn::Pipeline->new(in_workers(8, 'Work::nap'))->(1 .. 16);
+    my $took  = time - $start;
+    is \@got, [1 .. 16], 'all the values';
+    ok $took < 1.5,
+        sprintf 'took %.2fs, against 1.6s one at a time, starting included', $took;
+};
+
+subtest 'nothing started for a run without values' => sub {
+    my $before = @Ekorn::Pipeline::Workers::FORKED;
+    is [Ekorn::Pipeline->new(in_workers(4, 'Work::same'))->()], [],
+        'no results';
+    is scalar @Ekorn::Pipeline::Workers::FORKED, $before, 'no worker started';
+};
+
+subtest 'a stop after it cuts the work short' => sub {
+    my $log = "$dir/take.log";
+    my $how;
+    my $source = source {
+        my $i = 0;
+        return (sub { $i < 1000 ? ++$i : () }, sub ($h) { $how = $h });
+    };
+    my @got = Ekorn::Pipeline->new(
+        in_workers(
+            4, 'Work::logged', init => 'Work::log_path', init_args => [$log],
+        ),
+        take(3),
+    )->iterator($source)->all;
+    is \@got, [1, 2, 3], 'the first three';
+    ok logged($log) <= 3 + 8, scalar(logged($log)) . ' of 1000 started';
+    is $how, 'stopped', 'the source told';
+    ok all_reaped(), 'every worker reaped';
+};
+
+subtest 'errors and stops in the block, in their turn' => sub {
+    like dies {
+        Ekorn::Pipeline->new(in_workers(4, 'Work::bad_at_five'))->(1 .. 20)
+    }, qr( bad\ 5 )x, 'the error';
+    is [Ekorn::Pipeline->new(in_workers(3, 'Work::stop_at_four'))->(1 .. 50)],
+        [1, 2, 3, 'last'], 'the stop';
+    ok all_reaped(), 'every worker reaped';
+};
+
+subtest 'a worker that dies hard is that value\'s error' => sub {
+    like dies {
+        Ekorn::Pipeline->new(in_workers(2, 'Work::exits_at_two'))->(1 .. 6)
+    },
+        qr( worker\ -?\d+\ exited,\ status\ \d+,\ with\ value\ \#1 )x,
+        'says which value';
+    ok all_reaped(), 'every worker reaped';
+};
+
+subtest 'what can\'t cross' => sub {
+    like dies {
+        Ekorn::Pipeline->new(in_workers(2, 'Work::same'))->(sub { 1 })
+    }, qr( can't\ send\ value\ \#0 )x,
+        'a code reference given';
+    like dies { Ekorn::Pipeline->new(in_workers(2, 'Work::gives_code'))->(1) },
+        qr( can't\ send\ back\ the\ results\ of\ value\ \#0 )x,
+        'a code reference returned';
+    ok all_reaped(), 'every worker reaped';
+};
+
+subtest 'each worker set up once, given arguments; done as it leaves' => sub {
+    my $log = "$dir/init.log";
+    my @got = Ekorn::Pipeline->new(in_workers(
+        3, 'Work::greet', init => 'Work::log_init', init_args => [$log, 'hello'],
+        done => 'Work::log_done',
+    ))->(1 .. 12);
+    is \@got, [map { "hello $_" } 1 .. 12],
+        'the block given what init returned';
+    my @lines = logged($log);
+    is scalar(grep { m( \A init\ )x } @lines), 3,
+        'init once in each of three workers';
+    is scalar(grep { m( \A done\ )x } @lines), 3, 'done once in each';
+    like dies {
+        Ekorn::Pipeline->new(in_workers(
+            2, 'Work::same', init => 'Work::no_database',))->(1 .. 5)
+    },
+        qr( worker\ couldn't\ be\ set\ up:\ no\ database )x,
+        'a failed init is the run\'s error';
+    ok all_reaped(), 'every worker reaped';
+};
+
+subtest 'the block sees where its value stands' => sub {
+    my $source = source {
+        my @rows = map { "line $_" } 1 .. 3;
+        my $i    = 0;
+        return {
+            step     => sub { $i < @rows ? $i++ : () },
+            original => sub { $rows[$i - 1] },
+            context  => {file => 'f.txt'},
+        };
+    };
+    my @got = Ekorn::Pipeline->new(in_workers(2, 'Work::where'))
+        ->iterator($source)
+        ->all;
+    is [map { $_->[1]{file} } @got], ['f.txt', 'f.txt', 'f.txt'],
+        'the run\'s context';
+    is [map { $_->[2] } @got], ['line 1', 'line 2', 'line 3'],
+        'each its own original';
+    is [map { $_->[3] } @got], [1, 1, 1],
+        'its number as it arrived: none had left the run';
+};
+
+subtest 'unordered: as they finish' => sub {
+    my $start = time;
+    my @got
+        = Ekorn::Pipeline->new(in_workers_any(4, 'Work::slow_first'))->(1 .. 20);
+    my $took = time - $start;
+    is [sort { $a <=> $b } @got], [1 .. 20], 'every value';
+    is $got[-1],                  1,         'the slow one last';
+};
+
+subtest 'each result says where it came from, after the stage' => sub {
+    is [
+        Ekorn::Pipeline->new(
+            in_workers_any(3, 'Work::jittery'), sub { result_original . '=' . $_ },
+        )->(1 .. 9)]
+        ->@*, 9, 'nine';
+    my @got = Ekorn::Pipeline->new(
+        in_workers_any(3, 'Work::jittery'),
+        sub { result_original . '=' . $_ },
+    )->(1 .. 9);
+    is [sort @got], [sort map { "$_=" . $_ * 10 } 1 .. 9],
+        'each its own value\'s';
+};
+
+subtest 'once_per: each key once' => sub {
+    my $log  = "$dir/geo.log";
+    my @rows = map { {id => $_, postcode => 'PC' . ($_ % 5)} } 1 .. 20;
+    my @got  = Ekorn::Pipeline->new(once_per(
+        sub { $_->{postcode} }, 5, 'Work::geo',
+        init      => 'Work::log_path',
+        init_args => [$log],
+        join      => sub ($row, $geo) { +{%$row, geo => $geo} },
+    ))->(@rows);
+    is \@got, [map { +{%$_, geo => "geo:$_->{postcode}"} } @rows],
+        'every row, joined';
+    is [sort { $a cmp $b } logged($log)], [map { "PC$_" } 0 .. 4],
+        'five lookups for twenty rows';
+};
+
+subtest 'nested in itself' => sub {
+    is [Ekorn::Pipeline->new(in_workers(2, 'Work::nested'))->(1, 10)],
+        [[10, 20, 30], [100, 110, 120]],
+        'a run of it inside its block';
+    ok all_reaped(), 'every worker reaped';
+};
+
+subtest 'iterated, fed, and let go' => sub {
+    my $iter = Ekorn::Pipeline->new(in_workers(2, 'Work::times_ten'))
+        ->iterator(from_array(1 .. 5));
+    my @got;
+    while (defined(my $v = $iter->next)) { push @got, $v }
+    is \@got, [10, 20, 30, 40, 50], 'next, one at a time';
+    my $early = Ekorn::Pipeline->new(in_workers(2, 'Work::times_ten'))
+        ->iterator(from_array(1 .. 100));
+    is $early->next, 10, 'one taken';
+    undef $early;
+    ok all_reaped(), 'every worker reaped, once let go';
+};
+
+done_testing;

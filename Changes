@@ -1,0 +1,13 @@
+Revision history for Ekorn-Pipeline-Workers
+
+Unreleased
+
+    Stages that run each value in a worker process.
+
+    - in_workers, in_workers_any and once_per: a named function for
+      each value, or each distinct key, in a pool of workers, each a
+      fresh perl on a socket of its own, on Unix and Windows alike;
+      results in the order the values came, or as they're back, each
+      saying where it came from (Ekorn-Pipeline 2026-0065).
+    - init, init_args and done: each worker set up once, as it starts,
+      and torn down as it leaves (Ekorn-Pipeline 2026-0065, D2).
