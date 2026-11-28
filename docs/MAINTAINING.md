@@ -15,9 +15,9 @@ distribution's name in place of Ekorn-Pipeline's. What differs:
   perlbrew exec --with perl-5.36.3@ekorn-pipeline prove -Ilib -I../Ekorn-Pipeline/lib t
   ```
 
-- **What it costs** is measured by `scripts/probe.pl`: the speed-up for
+- **What it costs** is measured by `scripts/benchmark`: the speed-up for
   work that waits, what starting workers costs a run, and a value's
-  cost.
+  cost. Run it before and after a change to the pool.
 - **DBIx-Squirrel's checks** run in CI from its commit; when its session
   sends a newer one, the workflow's `ref` changes.
 - **There are no generated manuals** and no `xt/` yet.

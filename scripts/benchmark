@@ -1,7 +1,12 @@
+#!/usr/bin/env perl
+# What the worker stages cost: the speed-up for work that waits, 32 jobs
+# of 100 ms on 1 to 16 workers; what starting and ending 4 workers costs
+# a run; and what a value costs, with a function that does nothing, once
+# starting is taken out. Run it before and after a change to the pool,
+# and put what changed in the commit message:
+#
+#   perlbrew exec --with perl-5.36.3@ekorn-pipeline-workers scripts/benchmark
 use v5.36;
-
-# The speed-up for work that waits, what the stage costs a value, and
-# what starting new perls costs a run.
 
 use FindBin qw($Bin);
 use lib "$Bin/../t/lib";

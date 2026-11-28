@@ -115,7 +115,7 @@ jobs:
       - name: perltidy
         run: |
           status=0
-          for f in $(git ls-files 'lib/*.pm' 't/*.t' 't/lib/*.pm' 'scripts/*.pl'); do
+          for f in $(git ls-files 'lib/*.pm' 't/*.t' 't/lib/*.pm' 'scripts/benchmark'); do
             perltidy "$f" | diff -u "$f" - || status=1
           done
           exit $status
