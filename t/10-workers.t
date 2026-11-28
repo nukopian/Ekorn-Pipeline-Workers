@@ -14,6 +14,11 @@ use Work;
 
 my $dir = tempdir(CLEANUP => 1);
 
+# Under Devel::Cover every worker, a fresh perl, loads it too, which on
+# a runner of few cores makes starting them, and the work, far slower:
+# a time measured then says nothing of the stages, so it isn't checked.
+my $timed = !$INC{'Devel/Cover.pm'};
+
 
 # Every worker started so far has been reaped, by waitpid's answer, kept
 # by the pool: kill 0 can't say on Windows, where a pid is soon
@@ -106,8 +111,12 @@ subtest 'faster, for work that waits' => sub {
     my @got   = Ekorn::Pipeline->new(in_workers(8, 'Work::nap'))->(1 .. 16);
     my $took  = time - $start;
     is \@got, [1 .. 16], 'all the values';
-    ok $took < 1.5,
-        sprintf 'took %.2fs, against 1.6s one at a time, starting included', $took;
+SKIP:
+    {
+        skip 'under Devel::Cover, which slows every worker', 1 unless $timed;
+        ok $took < 1.5,
+            sprintf 'took %.2fs, against 1.6s one at a time, starting included', $took;
+    }
 };
 
 subtest 'nothing started for a run without values' => sub {

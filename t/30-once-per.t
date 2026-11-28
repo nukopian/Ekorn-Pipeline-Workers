@@ -18,6 +18,11 @@ use Work;
 
 my $dir = tempdir(CLEANUP => 1);
 
+# Under Devel::Cover every worker, a fresh perl, loads it too, which on
+# a runner of few cores makes starting them, and the work, far slower:
+# a time measured then says nothing of the stages, so it isn't checked.
+my $timed = !$INC{'Devel/Cover.pm'};
+
 
 # Every worker started so far has been reaped, by waitpid's answer, kept
 # by the pool: kill 0 can't say on Windows, where a pid is soon another
@@ -90,9 +95,13 @@ subtest 'distinct keys concurrently' => sub {
     ))->(@rows);
     my $took = time - $start;
     is scalar @got, 100, 'every row';
-    ok $took < 1.5,
-        sprintf 'took %.2fs: ten 0.3s lookups at once, against 3s one at a time',
-        $took;
+SKIP:
+    {
+        skip 'under Devel::Cover, which slows every worker', 1 unless $timed;
+        ok $took < 1.5,
+            sprintf 'took %.2fs: ten 0.3s lookups at once, against 3s one at a time',
+            $took;
+    }
 };
 
 subtest 'unordered: a slow key holds up only its own values' => sub {
