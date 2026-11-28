@@ -5,6 +5,7 @@ requires 'IO::Select';
 requires 'IO::Socket::INET';
 requires 'POSIX';
 requires 'Storable';
+requires 'Sub::Util';
 requires 'Time::HiRes';
 
 # kept_origin and gives, so each result says where it came from

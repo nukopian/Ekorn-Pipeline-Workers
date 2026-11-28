@@ -37,15 +37,53 @@ sub logged ($log) {
 }
 
 
-subtest 'a block is a name, never code' => sub {
-    like dies {
-        in_workers(2, sub { 1 })
-    }, qr( Expected\ block\ to\ be\ the\ name\ of\ a\ function )x, 'code';
-    like dies { in_workers(2, 'Work::nothing_here') },
+subtest
+    'a block is a name, or a code reference to a named sub, never a closure' =>
+    sub {
+        like dies {
+            in_workers(2, sub { 1 })
+        },
+        qr( Expected\ block\ to\ be\ a\ named\ sub\ in\ a\ module,\ not\ an\ anonymous\ one )x,
+        'an anonymous sub';
+        like dies { in_workers(2, \&in_the_script) },
+        qr( Expected\ block\ to\ be\ a\ sub\ in\ a\ module,\ not\ the\ program's\ main::in_the_script )x,
+        'a sub of the program\'s script';
+        like dies { in_workers(2, 'Work::nothing_here') },
         qr( there's\ no\ Work::nothing_here )x, 'a name of nothing';
-    like dies {
-        in_workers(2, 'Work::same', init => sub { 1 })
-    }, qr( Expected\ init\ to\ be\ the\ name )x, 'init';
+        like dies { in_workers(2, \&Work::nothing_here) },
+        qr( there's\ no\ Work::nothing_here )x, 'a code reference to nothing';
+        like dies {
+            in_workers(2, 'Work::same', init => sub { 1 })
+        }, qr( Expected\ init\ to\ be\ a\ named\ sub )x, 'init';
+        like dies { in_workers(2, ['Work::same']) },
+        qr( Expected\ block\ to\ be\ the\ name\ of\ a\ function )x,
+        'something else';
+    };
+
+subtest 'a code reference to a named sub, as its name' => sub {
+    is [Ekorn::Pipeline->new(in_workers(3, \&Work::times_ten))->(1 .. 6)],
+        [10, 20, 30, 40, 50, 60],
+        'the block';
+    my $log = "$dir/coderef-init.log";
+    is [
+        Ekorn::Pipeline->new(in_workers(
+            2, \&Work::greet, init => \&Work::log_init, init_args => [$log, 'hi'],
+            done => \&Work::log_done,
+        ))->(1 .. 4)
+        ],
+        [map { "hi $_" } 1 .. 4], 'init and done too';
+    is scalar(grep { m( \A done\ )x } logged($log)), 2, 'done in each worker';
+    is [Ekorn::Pipeline->new(in_workers_any(2, \&Work::times_ten))->(1 .. 3)]
+        ->@*, 3, 'unordered';
+    my @rows = map { {id => $_, key => $_ % 2} } 1 .. 4;
+    is [
+        Ekorn::Pipeline->new(once_per(
+            sub { $_->{key} }, 2, \&Work::times_ten,
+            join => sub ($row, $got) { $row->{id} . ":$got" },
+        ))->(@rows)
+        ],
+        ['1:10', '2:0', '3:10', '4:0'], 'once_per';
+    ok all_reaped(), 'every worker reaped';
 };
 
 subtest 'the block\'s results, in order' => sub {
@@ -228,3 +266,7 @@ subtest 'iterated, fed, and let go' => sub {
 };
 
 done_testing;
+
+
+# A sub of the program's script, which no worker loads.
+sub in_the_script ($x) { return $x }

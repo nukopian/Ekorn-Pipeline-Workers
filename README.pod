@@ -32,7 +32,8 @@ socket of its own, so it inherits nothing the program holds, a
 database handle included, and works the same on Windows as on Unix.
 
 =item * B<Named functions.> As a worker is a new perl, what it runs is
-named, C<'Module::function'>, never a closure. C<init> sets a worker
+a function in a module, named as C<'Module::function'> or given as
+C<\&Module::function>, never an anonymous sub. C<init> sets a worker
 up once, given C<init_args>, such as a DSN to connect from; C<done>
 tears it down.
 

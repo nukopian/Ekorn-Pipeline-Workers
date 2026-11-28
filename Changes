@@ -11,3 +11,7 @@ Unreleased
       saying where it came from (Ekorn-Pipeline 2026-0065).
     - init, init_args and done: each worker set up once, as it starts,
       and torn down as it leaves (Ekorn-Pipeline 2026-0065, D2).
+    - The function a worker runs, and init and done, may be given as a
+      code reference to a named sub in a module, as well as by name; an
+      anonymous sub, or a sub of the program's script, croaks as the
+      stage is made (Ekorn-Pipeline 2026-0065, D7 as amended).

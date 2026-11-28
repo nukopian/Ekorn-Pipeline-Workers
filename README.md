@@ -30,7 +30,8 @@ my @thumbs = Ekorn::Pipeline->new(in_workers(8, 'My::Thumbs::make'))->(@paths);
 socket of its own, so it inherits nothing the program holds, a
 database handle included, and works the same on Windows as on Unix.
 - **Named functions.** As a worker is a new perl, what it runs is
-named, `'Module::function'`, never a closure. `init` sets a worker
+a function in a module, named as `'Module::function'` or given as
+`\&Module::function`, never an anonymous sub. `init` sets a worker
 up once, given `init_args`, such as a DSN to connect from; `done`
 tears it down.
 - **In order, or as they're back.** `in_workers` passes results

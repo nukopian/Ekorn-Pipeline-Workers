@@ -14,7 +14,9 @@ values came; `in_workers_any`, giving them as they're back; and
 `once_per($key, $n, 'Module::function', join => ...)`, running the
 function once a key. Each worker is a fresh perl, never a clone, on
 every platform, talking to the program on a loopback socket of its
-own, so the function, `init` and `done` are named, never closures.
+own, so the function, `init` and `done` are ones a new perl can load:
+a name, `'Module::function'`, or a code reference to a named sub in a
+module, never an anonymous sub (2026-0065's D7, as amended).
 
 ## Run from Ekorn-Pipeline's session
 

@@ -18,8 +18,9 @@ package Ekorn::Pipeline::Workers;
 # knows nothing of order or keys: it takes values tagged by its caller,
 # and gives back what each finished with, tagged.
 
-use Carp     qw(croak);
-use Exporter qw(import);
+use Carp      qw(croak);
+use Exporter  qw(import);
+use Sub::Util ();
 use Ekorn::Pipeline;
 use Ekorn::Pipeline::Context       qw(kept_origin);
 use Ekorn::Pipeline::Errors        ();
@@ -45,30 +46,48 @@ our @FORKED;
 our %REAPED;
 
 
+# Check the stage's arguments, and give back the block and the options
+# with the block, init and done as names, which is how the pool sends
+# them to its workers.
 sub _check_pool_args ($n, $block, $window, %options) {
     croak 'Expected a number of workers of 1 or more'
         unless defined $n && $n =~ m( \A [1-9] \d* \z )x;
-    _check_name(block => $block);
+    $block = _check_name(block => $block);
     croak 'Expected a window at least the number of workers' if $window < $n;
     for my $part (qw(init done)) {
-        _check_name($part => $options{$part}) if defined $options{$part};
+        $options{$part} = _check_name($part => $options{$part})
+            if defined $options{$part};
     }
     croak 'Expected init_args to be an array reference'
         if defined $options{init_args} && ref $options{init_args} ne 'ARRAY';
-    return;
+    return ($block, %options);
 }
 
 
-# A block, init or done is the name of a function, 'Module::function',
-# which a new perl can load: never code, which it can't reach. It's
-# loaded here too, so a name that's wrong croaks as the stage is made.
-sub _check_name ($part, $name) {
-    croak "Expected $part to be the name of a function, as 'Module::function': "
-        . 'a worker is a new perl, which a closure in this one can\'t reach'
+# A block, init or done names a function a new perl can load: as a
+# string, 'Module::function', or a code reference to a named sub in a
+# module, \&Module::function, which gives its name (D7, as amended). An
+# anonymous sub has no name a worker could load, and may close over
+# what's only in this perl; a sub of the program's script, in main, is in
+# no module a worker loads. It's loaded here too, so a name that's wrong
+# croaks as the stage is made.
+sub _check_name ($part, $given) {
+    my $name = $given;
+    if (ref $given eq 'CODE') {
+        $name = Sub::Util::subname($given);
+        croak "Expected $part to be a named sub in a module, not an anonymous one: "
+            . 'a worker is a new perl, which it can\'t reach'
+            if $name =~ m( :: __ANON__ \z )x;
+        croak "Expected $part to be a sub in a module, not the program's $name: "
+            . 'a worker is a new perl, which loads modules, not the program'
+            if $name =~ m( \A main :: )x;
+    }
+    croak "Expected $part to be the name of a function, as 'Module::function', "
+        . 'or a code reference to one: a worker is a new perl, which a closure in this one can\'t reach'
         if ref $name || !defined $name || $name !~ m( \A \w+ (?: :: \w+ )+ \z )x;
     resolve($name)
         // croak "Expected $part to name a function, but there's no $name";
-    return;
+    return $name;
 }
 
 
@@ -83,7 +102,7 @@ sub in_workers_any ($n, $block, %options) {
 sub in_workers ($n, $block, %options) {
     my $window  = $options{window}  // 2 * $n;
     my $ordered = $options{ordered} // 1;
-    _check_pool_args($n, $block, $window, %options);
+    ($block, %options) = _check_pool_args($n, $block, $window, %options);
     return gather {
         my $pool = Ekorn::Pipeline::Workers::Pool->new($n, $block, %options);
         my @pending;     # in order: {seq, state => sent|done, kind, payload}
@@ -173,7 +192,7 @@ sub once_per ($key_of, $n, $block, %options) {
     my $join    = $options{join}    // sub ($value, @found) { @found };
     croak 'Expected a code reference for the key' unless ref $key_of eq 'CODE';
     croak 'Expected a code reference to join'     unless ref $join eq 'CODE';
-    _check_pool_args($n, $block, $window, %options);
+    ($block, %options) = _check_pool_args($n, $block, $window, %options);
     return gather {
         my $pool = Ekorn::Pipeline::Workers::Pool->new($n, $block, %options);
         my %found;      # key => [kind, payload], once its lookup's back
@@ -321,9 +340,14 @@ Each worker is a new perl, started fresh, never a clone of the
 program, on Unix and on Windows alike, and talks to the program on a
 loopback socket of its own. So a worker inherits nothing the program
 holds, a database handle included, and nothing it does is undone as it
-leaves. For the same reason the function a worker runs is named, as
-C<'Module::function'>, which the worker loads, never a closure, which a
-new perl can't reach; so are L</init> and L</done>.
+leaves. For the same reason the function a worker runs is one a new
+perl can load: its name, as C<'Module::function'>, or a code reference
+to a named sub in a module, as C<\&Module::function>, which gives its
+name; never an anonymous sub, which a new perl can't reach, nor a sub
+of the program's own script, which a worker doesn't load. So are
+L</init> and L</done>. Each worker loads the module afresh, so it sees
+it as it is when loaded: what the program changed in it at run time,
+such as a package variable, isn't in the worker.
 
 Values and results cross by L<Storable>: plain data, and objects whose
 class the worker can load or make. What can't be frozen, such as code,
@@ -340,6 +364,7 @@ Nothing is exported by default.
 =head2 in_workers
 
     in_workers($n, 'Module::function', %options)
+    in_workers($n, \&Module::function, %options)
 
 Runs the function for each value, in one of C<$n> workers, given the
 value, and what L</init> returned after it, and passes its results on
@@ -350,6 +375,7 @@ results, or several, as a stage may.
 =head2 in_workers_any
 
     in_workers_any($n, 'Module::function', %options)
+    in_workers_any($n, \&Module::function, %options)
 
 The same, passing each value's results on as they're back, so one slow
 value holds up none of the rest.
@@ -357,6 +383,7 @@ value holds up none of the rest.
 =head2 once_per
 
     once_per($key, $n, 'Module::function', %options)
+    once_per($key, $n, \&Module::function, %options)
 
 Runs the function once for each distinct key, which C<$key>, a code
 reference called in the program with the value, gives; and passes each
@@ -386,6 +413,7 @@ waits, by default 1000.
 =item init
 
     init => 'Module::function'
+    init => \&Module::function
 
 Run once in each worker as it starts, before the first value is sent,
 given L</init_args>. What it returns follows the value in each call of
@@ -402,6 +430,7 @@ a DSN, say, never a handle.
 =item done
 
     done => 'Module::function'
+    done => \&Module::function
 
 Run in each worker as it leaves, once the run is done, given what
 C<init> returned. A worker still working after a stop or an error is
@@ -442,9 +471,18 @@ an idle one runs L</done> and leaves, one still working is killed.
 
 =item Expected a window at least the number of workers
 
-=item Expected %s to be the name of a function, as 'Module::function': a worker is a new perl, which a closure in this one can't reach
+=item Expected %s to be a named sub in a module, not an anonymous one: a worker is a new perl, which it can't reach
 
-The function, C<init> or C<done> was code, or not a name.
+The function, C<init> or C<done> was a code reference to an anonymous
+sub.
+
+=item Expected %s to be a sub in a module, not the program's %s: a worker is a new perl, which loads modules, not the program
+
+It was a code reference to a sub of the program's script, in C<main>.
+
+=item Expected %s to be the name of a function, as 'Module::function', or a code reference to one: a worker is a new perl, which a closure in this one can't reach
+
+It was neither a name nor a code reference.
 
 =item Expected %s to name a function, but there's no %s
 
