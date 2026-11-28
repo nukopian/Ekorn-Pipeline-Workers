@@ -30,9 +30,11 @@ with its own roadmap. Until then, these differ from the practice:
   record, `docs/changes/2026-0065-mce-worker-stages.md`, beside this
   working copy. A decision about this distribution is settled there, as
   one of that record's, and work follows it.
-- **`TODO.md` here holds this distribution's next steps,** as the
-  practice says, read at the start of a session in this repository and
-  at the start of one in Ekorn-Pipeline that works on it.
+- **No `TODO.md` here either.** The next steps are the plan in that
+  record, with what's done under its "What happened", where Iain
+  decided on 2026-11-28 they'd be kept, rather than a second list here
+  that could drift from it. Read that record at the start of a session
+  that works on this distribution.
 - **The prototypes** this grew from are on Ekorn-Pipeline's branch
   `experiment/2026-0065-mce-worker-stages`: `fresh-perls/` is this one;
   the MCE pool beside it was tried and dropped, as Windows tears its
