@@ -42,9 +42,38 @@ Which one fits depends on what each value's work waits for:
   ordinary stage. Starting workers takes milliseconds, so they only pay
   for work that takes longer.
 
+## Where to start
+
+The guide is long, but you needn't read it all. Pick the path that
+fits you:
+
+- **New to workers?** Read
+  [Before you start](#before-you-start-workers-modules-and-copies),
+  then chapters [1](#1-first-steps) and [2](#2-setting-each-worker-up).
+- **Used Parallel::ForkManager, MCE or threads?** Read
+  [A worker is a new perl, not a copy of yours](#a-worker-is-a-new-perl-not-a-copy-of-yours),
+  then [chapter 2](#2-setting-each-worker-up): each of these workers is
+  a new perl, not a copy, and that changes how you set them up.
+- **Using DBIx::Squirrel, or the DBI?** Read
+  [chapter 2](#2-setting-each-worker-up), then chapters
+  [3](#3-databases-with-dbixsquirrel) and
+  [4](#4-look-each-key-up-once-with-once_per).
+- **Keeping the CPU busy?** Read [chapter 1](#1-first-steps), then
+  chapters [7](#7-what-starting-workers-costs) and
+  [8](#8-work-for-the-cpu).
+- **Already using Ekorn pipelines?** Read [chapter 1](#1-first-steps),
+  then chapters [5](#5-ekorns-parts-around-the-stages) and
+  [9](#9-building-on-it), where Ekorn's own parts meet the stages.
+- **Choosing between Workers, Futures or neither?** Read
+  [One problem, three ways](#one-problem-three-ways-an-ordinary-stage-futures-and-workers),
+  then [chapter 7](#7-what-starting-workers-costs).
+- **Something went wrong?** Read [chapter 6](#6-when-things-go-wrong),
+  then [Every message the stages give](#every-message-the-stages-give).
+
 ## Contents
 
 - [Is this the guide you need?](#is-this-the-guide-you-need)
+- [Where to start](#where-to-start)
 - [Before you start: workers, modules and copies](#before-you-start-workers-modules-and-copies)
 - [1. First steps](#1-first-steps)
 - [2. Setting each worker up](#2-setting-each-worker-up)

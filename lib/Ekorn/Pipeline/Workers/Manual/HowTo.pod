@@ -63,6 +63,58 @@ for work that takes longer.
 
 =back
 
+=head1 Where to start
+
+The guide is long, but you needn't read it all. Pick the path that
+fits you:
+
+=over 4
+
+=item *
+
+B<New to workers?> Read
+L<Before you start|/"Before you start: workers, modules and copies">,
+then chapters L<1|/"1. First steps"> and L<2|/"2. Setting each worker up">.
+
+=item *
+
+B<Used Parallel::ForkManager, MCE or threads?> Read
+L<A worker is a new perl, not a copy of yours|/"A worker is a new perl, not a copy of yours">,
+then L<chapter 2|/"2. Setting each worker up">: each of these workers is
+a new perl, not a copy, and that changes how you set them up.
+
+=item *
+
+B<Using DBIx::Squirrel, or the DBI?> Read
+L<chapter 2|/"2. Setting each worker up">, then chapters
+L<3|/"3. Databases, with DBIx::Squirrel"> and
+L<4|/"4. Look each key up once, with once_per">.
+
+=item *
+
+B<Keeping the CPU busy?> Read L<chapter 1|/"1. First steps">, then
+chapters L<7|/"7. What starting workers costs"> and
+L<8|/"8. Work for the CPU">.
+
+=item *
+
+B<Already using Ekorn pipelines?> Read L<chapter 1|/"1. First steps">,
+then chapters L<5|/"5. Ekorn's parts, around the stages"> and
+L<9|/"9. Building on it">, where Ekorn's own parts meet the stages.
+
+=item *
+
+B<Choosing between Workers, Futures or neither?> Read
+L<One problem, three ways|/"One problem, three ways: an ordinary stage, Futures and Workers">,
+then L<chapter 7|/"7. What starting workers costs">.
+
+=item *
+
+B<Something went wrong?> Read L<chapter 6|/"6. When things go wrong">,
+then L<Every message the stages give|/"Every message the stages give">.
+
+=back
+
 =head1 Contents
 
 =over 4
@@ -70,6 +122,10 @@ for work that takes longer.
 =item *
 
 L<Is this the guide you need?|/"Is this the guide you need?">
+
+=item *
+
+L<Where to start|/"Where to start">
 
 =item *
 
