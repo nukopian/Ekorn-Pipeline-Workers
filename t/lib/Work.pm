@@ -33,6 +33,17 @@ sub stop_at_four ($x) { return $x == 4 ? Stop('last') : $x }
 
 sub exits_at_two ($x) { CORE::exit(3) if $x == 2; return $x }
 
+# Errors that are objects: a hash, an object of a class both sides
+# load, and one holding a handle, which Storable can't freeze.
+sub dies_with_hash ($x) { die {code => 42, value => $x} }
+
+sub dies_with_object ($x) { die Work::Error->new("no $x") }
+
+
+sub dies_with_handle ($x) {
+    die bless {message => "a handle for $x", fh => \*STDIN}, 'Work::Error';
+}
+
 
 sub gives_code ($x) {
     return sub { 1 }
@@ -134,6 +145,18 @@ sub nested_once_per ($k) {
     my $inner = Ekorn::Pipeline->new(
         Ekorn::Pipeline::Workers::once_per(sub { $_ % 2 }, 2, 'Work::hundredfold'));
     return [$inner->($k, $k + 1)];
+}
+
+
+package Work::Error {
+    use overload '""' => sub ($self, @) { "Work::Error: $self->{message}" },
+        fallback      => 1;
+
+
+    sub new ($class, $message) { return bless {message => $message}, $class }
+
+
+    sub message ($self) { return $self->{message} }
 }
 
 1;

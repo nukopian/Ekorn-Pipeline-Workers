@@ -479,10 +479,13 @@ must be made in the worker, by C<init>, or as an object thaws.
 =head1 FAILURES AND STOPS
 
 An error in the function is thrown in its turn, after the results
-before it, as it was; a L<Ekorn::Pipeline::Stop> stops the run in its
-turn, with its values. A worker that exits without replying is an
-error naming the value it had. A stop after the stage ends the workers:
-an idle one runs L</done> and leaves, one still working is killed.
+before it, as it was: an object too, such as an exception class's, if
+Storable can freeze it, or its message if not, as when it holds a
+handle. Its class must be one the program loads, for its methods. A
+L<Ekorn::Pipeline::Stop> stops the run in its turn, with its values. A
+worker that exits without replying is an error naming the value it
+had. A stop after the stage ends the workers: an idle one runs
+L</done> and leaves, one still working is killed.
 
 =head1 DIAGNOSTICS
 

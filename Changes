@@ -17,3 +17,6 @@ Unreleased
       code reference to a named sub in a module, as well as by name; an
       anonymous sub, or a sub of the program's script, croaks as the
       stage is made (Ekorn-Pipeline 2026-0065, D7 as amended).
+    - An error object a function dies with reaches the program as it was,
+      or as its message if it can't be frozen (Ekorn-Pipeline 2026-0065,
+      D13).

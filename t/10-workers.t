@@ -158,6 +158,23 @@ subtest 'errors and stops in the block, in their turn' => sub {
     ok all_reaped(), 'every worker reaped';
 };
 
+subtest 'an error object crosses as it was' => sub {
+    my $hash
+        = dies { Ekorn::Pipeline->new(in_workers(2, 'Work::dies_with_hash'))->(7) };
+    is $hash, {code => 42, value => 7}, 'a hash';
+    my $object = dies {
+        Ekorn::Pipeline->new(in_workers(2, 'Work::dies_with_object'))->(7)
+    };
+    isa_ok $object, ['Work::Error'], 'an object';
+    is $object->message, 'no 7', 'with its methods';
+    is
+        dies { Ekorn::Pipeline->new(in_workers(2, 'Work::dies_with_handle'))->(7) },
+        "Pipeline stage #1 failed at ${\ __FILE__ } line ${\ (__LINE__ - 1) }:\n"
+        . "    Work::Error: a handle for 7\n",
+        'one that can\'t be frozen, as its message, with no line of the stage\'s';
+    ok all_reaped(), 'every worker reaped';
+};
+
 subtest 'a worker that dies hard is that value\'s error' => sub {
     like dies {
         Ekorn::Pipeline->new(in_workers(2, 'Work::exits_at_two'))->(1 .. 6)

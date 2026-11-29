@@ -26,7 +26,8 @@ our $VERSION = 'v0.1.0';
 # ending, by calling it from a flush when the parent was ending. The
 # result's number and original are set by hand, in the one variable of
 # Ekorn's that isn't lexical. A stop or an error is caught around the
-# block, before the inner run sees it, and sent back as it was.
+# block, before the inner run sees it, and sent back as it was, an
+# error object too, if it can be frozen (D13).
 sub run () {
     my($port, $token) = @ARGV;
     my $socket = IO::Socket::INET->new(
@@ -64,7 +65,7 @@ sub run () {
             ($kind, $payload)
                 = ref $error && $error isa 'Ekorn::Pipeline::Stop'
                 ? (stop => [@{ $error }[1 .. $#$error]])
-                : (err => "$error");
+                : (err => _crossing($error));
             return;
         }
         ($kind, $payload) = (ok => \@results);
@@ -96,6 +97,18 @@ sub run () {
     STDOUT->flush;
     STDERR->flush;
     exit 0;
+}
+
+
+# An error as it was, an object included, so the program can catch it
+# as it would a plain stage's (Ekorn-Pipeline's 2026-0065, D13); one
+# that can't be frozen, such as an object holding a handle, crosses as
+# its message, ending in a newline, so the stage adds no line of its
+# own.
+sub _crossing ($error) {
+    return $error if !ref $error || eval { Storable::nfreeze([$error]); 1 };
+    my $message = "$error";
+    return $message =~ m( \n \z )x ? $message : "$message\n";
 }
 
 1;
