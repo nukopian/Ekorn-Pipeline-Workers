@@ -99,10 +99,11 @@ jobs:
         working-directory: dbix-squirrel
         run: prove -v -I${{ github.workspace }}/lib -Ilib docs/experiments/2026-0067-worker-checks/t/worker-checks.t
 
-  # The how-to's recipes, each run alone, as it stands, with the modules
-  # it saves beside it, on Linux, macOS and Windows, as the how-to
-  # promises its readers (Ekorn-Pipeline's 2026-0064, D7, and 2026-0065,
-  # D10). What the recipes use is the cpanfile's develop requires, less
+  # The how-to's recipes, and the reference's examples, each run alone,
+  # as it stands, with the modules it saves beside it, on Linux, macOS
+  # and Windows, as the how-to promises its readers (Ekorn-Pipeline's
+  # 2026-0064, D7, and 2026-0065, D10). The job keeps its name, which
+  # main's ruleset requires. What the recipes use is the cpanfile's develop requires, less
   # what only maintainers need, and Ekorn::Pipeline::Futures, from its
   # git develop until it's on CPAN (2026-0065's D11). Strawberry Perl on
   # Windows, and Git told not to turn LF into CRLF, as in the windows
@@ -135,7 +136,7 @@ jobs:
         run: cpanm -n -L local CPANIC/Ekorn-Pipeline-v0.5.1.tar.gz https://github.com/nukopian/Ekorn-Pipeline-Futures.git@develop
       - name: prove
         timeout-minutes: 15
-        run: prove -l xt/howto.t xt/manuals.t
+        run: prove -l xt/howto.t xt/examples.t xt/manuals.t
 
   # Perl::Critic and Perl::Tidy on Perl 5.44, as Perl::Critic takes
   # keywords from the Perl it runs on.

@@ -5262,6 +5262,8 @@ one the stages refuse as they're made:
 
     for my $mistake (
         sub { in_workers(0, 'My::Slow::look_up') },
+        sub { in_workers(2, 'My::Slow::look_up', windw => 4) },
+        sub { in_workers(2, 'My::Slow::look_up', window => 'four') },
         sub { in_workers(2, 'My::Slow::look_up', window => 1) },
         sub { in_workers(2, sub ($name) {$name}) },
         sub { in_workers(2, \&in_the_program) },
@@ -5271,11 +5273,14 @@ one the stages refuse as they're made:
         sub { in_workers(2, 'My::Slow::look_up', init_args => 'dbi:SQLite:dbname=music.db') },
         sub { once_per('artist', 2, 'My::Slow::look_up') },
         sub { once_per(sub ($track) { $track->{artist} }, 2, 'My::Slow::look_up', join => 'merge') },
+        sub { once_per(sub ($track) { $track->{artist} }, 2, 'My::Slow::look_up', hold => 'lots') },
     ) {
         eval { $mistake->() };
         print $@ =~ s( :\ a\ worker\ is\ a\ new\ perl.* )( ...\n)xsr =~ s( \ in\ \@INC\ .* )( ...\n)xsr;
     }
     # Expected a number of workers of 1 or more at ... line ...
+    # Expected no option windw at ... line ...
+    # Expected window to be a whole number at ... line ...
     # Expected a window at least the number of workers at ... line ...
     # Expected the function to be a named sub in a module, not an anonymous one ...
     # Expected the function to be a sub in a module, not the program's main::in_the_program ...
@@ -5285,6 +5290,7 @@ one the stages refuse as they're made:
     # Expected init_args to be an array reference at ... line ...
     # Expected a code reference for the key at ... line ...
     # Expected a code reference to join at ... line ...
+    # Expected hold to be a whole number at ... line ...
 
 B<How it works>
 
@@ -5301,6 +5307,14 @@ Every message, what it means, and what to do:
 =item Expected a number of workers of 1 or more
 
 Give a whole number, 1 or more: L<Choose how many workers|/"Choose how many workers">.
+
+=item Expected no option %s
+
+The stage doesn't take an option of that name: check its spelling. C<ordered> is C<once_per>'s alone; C<in_workers_as_ready> is the same for C<in_workers>.
+
+=item Expected window to be a whole number
+
+Give C<window> a number of values, such as C<8>.
 
 =item Expected a window at least the number of workers
 
@@ -5337,6 +5351,10 @@ C<once_per>'s first argument is code giving each value's key, run in your progra
 =item Expected a code reference to join
 
 C<join> is code, run in your program, given the value and its key's answer.
+
+=item Expected hold to be a whole number
+
+Give C<hold> a number of values, such as C<100>, or 0.
 
 =item Expected a key for each value, not undef
 
@@ -5385,7 +5403,7 @@ can make them; each says what the system said.
 
 B<What can go wrong>
 
-The first ten come as the stage is made, so they name the line that
+The first thirteen come as the stage is made, so they name the line that
 made it. The rest come from a run, so they follow "Pipeline stage #1
 failed at ...", which names the line that ran the pipeline,
 and C<%s> is filled in with the value's number, counted from 1, the

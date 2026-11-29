@@ -5236,6 +5236,8 @@ sub in_the_program ($name) { return $name }
 
 for my $mistake (
     sub { in_workers(0, 'My::Slow::look_up') },
+    sub { in_workers(2, 'My::Slow::look_up', windw => 4) },
+    sub { in_workers(2, 'My::Slow::look_up', window => 'four') },
     sub { in_workers(2, 'My::Slow::look_up', window => 1) },
     sub { in_workers(2, sub ($name) {$name}) },
     sub { in_workers(2, \&in_the_program) },
@@ -5245,11 +5247,14 @@ for my $mistake (
     sub { in_workers(2, 'My::Slow::look_up', init_args => 'dbi:SQLite:dbname=music.db') },
     sub { once_per('artist', 2, 'My::Slow::look_up') },
     sub { once_per(sub ($track) { $track->{artist} }, 2, 'My::Slow::look_up', join => 'merge') },
+    sub { once_per(sub ($track) { $track->{artist} }, 2, 'My::Slow::look_up', hold => 'lots') },
 ) {
     eval { $mistake->() };
     print $@ =~ s( :\ a\ worker\ is\ a\ new\ perl.* )( ...\n)xsr =~ s( \ in\ \@INC\ .* )( ...\n)xsr;
 }
 # Expected a number of workers of 1 or more at ... line ...
+# Expected no option windw at ... line ...
+# Expected window to be a whole number at ... line ...
 # Expected a window at least the number of workers at ... line ...
 # Expected the function to be a named sub in a module, not an anonymous one ...
 # Expected the function to be a sub in a module, not the program's main::in_the_program ...
@@ -5259,6 +5264,7 @@ for my $mistake (
 # Expected init_args to be an array reference at ... line ...
 # Expected a code reference for the key at ... line ...
 # Expected a code reference to join at ... line ...
+# Expected hold to be a whole number at ... line ...
 ```
 
 **How it works**
@@ -5274,6 +5280,8 @@ Every message, what it means, and what to do:
 | Message | What to do |
 |---|---|
 | Expected a number of workers of 1 or more | Give a whole number, 1 or more: [Choose how many workers](#choose-how-many-workers). |
+| Expected no option %s | The stage doesn't take an option of that name: check its spelling. `ordered` is `once_per`'s alone; `in_workers_as_ready` is the same for `in_workers`. |
+| Expected window to be a whole number | Give `window` a number of values, such as `8`. |
 | Expected a window at least the number of workers | `window` can't be less than the number of workers, or some would never be sent a value. |
 | Expected %s to be a named sub in a module, not an anonymous one: a worker is a new perl, which it can't reach | Move the code into a function in a module: [A worker is a new perl, not a copy of yours](#a-worker-is-a-new-perl-not-a-copy-of-yours). |
 | Expected %s to be a sub in a module, not the program's %s: a worker is a new perl, which loads modules, not the program | Move the function from your program into a module: [Name the function with a code reference](#name-the-function-with-a-code-reference). |
@@ -5283,6 +5291,7 @@ Every message, what it means, and what to do:
 | Expected init_args to be an array reference | Put `init`'s arguments in `[...]`: [Give `init` what it needs](#give-init-what-it-needs-with-init_args). |
 | Expected a code reference for the key | `once_per`'s first argument is code giving each value's key, run in your program. |
 | Expected a code reference to join | `join` is code, run in your program, given the value and its key's answer. |
+| Expected hold to be a whole number | Give `hold` a number of values, such as `100`, or 0. |
 | Expected a key for each value, not undef | A value gave no key: [Look each artist up once](#look-each-artist-up-once-for-all-their-tracks). |
 | in_workers can't send value #%s to a worker: %s | The value can't be copied: [What a worker is given is a copy](#what-a-worker-is-given-is-a-copy). |
 | in_workers can't send back the results of value #%s: %s | What the function returned can't be copied: [Give several results, or none](#give-several-results-or-none). |
@@ -5299,7 +5308,7 @@ can make them; each says what the system said.
 
 **What can go wrong**
 
-The first ten come as the stage is made, so they name the line that
+The first thirteen come as the stage is made, so they name the line that
 made it. The rest come from a run, so they follow "Pipeline stage #1
 failed at ...", which names the line that ran the pipeline,
 and `%s` is filled in with the value's number, counted from 1, the

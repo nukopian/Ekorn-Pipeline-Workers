@@ -41,3 +41,7 @@ Unreleased
       each a whole program and the module it uses, tested as they stand
       on Linux, macOS and Windows (Ekorn-Pipeline 2026-0064, D7, and
       2026-0065, D10).
+    - A reference, Ekorn::Pipeline::Workers::Manual::Reference: what the
+      stages promise, from fresh perls to every message, each promise
+      linked to the recipes that show it, its examples tested as they
+      stand (Ekorn-Pipeline 2026-0064 and 2026-0065).

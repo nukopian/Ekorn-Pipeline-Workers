@@ -547,7 +547,9 @@ again in the program as an Ekorn::Pipeline::Stop, whatever its class,
 and its values aren't given to C<join>. A worker that exits without
 replying is an error naming the value it had. A stop after the stage
 ends the workers: an idle one runs L</done> and leaves, one still
-working is killed.
+working is killed. Once the values have run out, though, the stage's
+flush finishes every value it holds before it passes any on, so a stop
+after the stage then ends no work early.
 
 An error met in the stage's flush, at the end of a run, loses the
 results the flush took before it, as a flush can't pass values on and
@@ -631,7 +633,9 @@ in the worker.
 
 =head1 SEE ALSO
 
-L<Ekorn::Pipeline>, L<Storable>
+L<Ekorn::Pipeline::Workers::Manual::HowTo>, the user guide, in recipes;
+L<Ekorn::Pipeline::Workers::Manual::Reference>, what the stages
+promise, at length; L<Ekorn::Pipeline>, L<Storable>
 
 =head1 AUTHOR
 

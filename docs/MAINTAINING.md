@@ -37,12 +37,14 @@ distribution's name in place of Ekorn-Pipeline's. What differs:
   cost. Run it before and after a change to the pool.
 - **DBIx-Squirrel's checks** run in CI from its commit; when its session
   sends a newer one, the workflow's `ref` changes.
-- **The how-to is a manual,** as Ekorn's are: edit `docs/HOWTO.md`,
-  never the POD, then make
-  `lib/Ekorn/Pipeline/Workers/Manual/HowTo.pod` from it, and run `xt/`,
-  which runs each recipe alone, as it stands (2026-0064's D7), with the
-  modules it saves beside it (2026-0065's D10), checks the manual is
-  current, and the POD's spelling, as Minilla's release test checks it:
+- **The how-to and the reference are manuals,** as Ekorn's are: edit
+  `docs/HOWTO.md` and `docs/REFERENCE.md`, never the POD, then make
+  `lib/Ekorn/Pipeline/Workers/Manual/HowTo.pod` and `Reference.pod`
+  from them, and run `xt/`, which runs each recipe, and each of the
+  reference's examples, alone, as it stands (2026-0064's D7), with the
+  modules they save beside them (2026-0065's D10), checks the manuals
+  are current, and the POD's spelling, as Minilla's release test checks
+  it:
 
   ```sh
   perlbrew exec --with perl-5.36.3@ekorn-pipeline-workers scripts/manuals
@@ -51,8 +53,10 @@ distribution's name in place of Ekorn-Pipeline's. What differs:
 
   `scripts/manuals`, `xt/manuals.t` and `xt/lib/Examples.pm` are
   Ekorn's, copied; a change to them that suits Ekorn's copies goes to
-  those too, and to Futures'. A PDF of the how-to, for reading, is
-  `scripts/readme-pdf.sh docs/HOWTO.md`.
+  those too, and to Futures'. `xt/lib/Programs.pm`, which finds the
+  modules a doc saves and runs its programs, is this distribution's
+  own. A PDF of either, for reading, is
+  `scripts/readme-pdf.sh docs/HOWTO.md` or `docs/REFERENCE.md`.
 - **The recipes need Ekorn::Pipeline::Futures,** which isn't on CPAN
   until its first release, so `cpanfile` doesn't name it yet, and CI
   installs it from its git `develop` (2026-0065's D11). Into a library,
