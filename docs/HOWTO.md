@@ -55,6 +55,7 @@ Which one fits depends on what each value's work waits for:
 - [7. What starting workers costs](#7-what-starting-workers-costs)
 - [8. Work for the CPU](#8-work-for-the-cpu)
 - [9. Building on it](#9-building-on-it)
+- [10. Whole problems, start to finish](#10-whole-problems-start-to-finish)
 
 ## Before you start: workers, modules and copies
 
@@ -4597,4 +4598,456 @@ given. Close every feed, as soon as there's nothing more to push.
 
 **Where next**
 
-Chapter 10 solves whole problems, start to finish.
+[Chapter 10](#10-whole-problems-start-to-finish) solves whole
+problems, start to finish.
+
+## 10. Whole problems, start to finish
+
+These recipes put the earlier chapters together, each solving a
+problem as a real program would, from where the values come from to
+where the results go.
+
+- [One problem, three ways: an ordinary stage, Futures and Workers](#one-problem-three-ways-an-ordinary-stage-futures-and-workers)
+- [Fetch, then compute: Futures feeding Workers](#fetch-then-compute-futures-feeding-workers)
+- [Find duplicate files](#find-duplicate-files)
+- [Make a report from a database](#make-a-report-from-a-database)
+
+### One problem, three ways: an ordinary stage, Futures and Workers
+
+**The problem**
+
+Ekorn::Pipeline has two ways of doing many things at once, and you'd
+like to see, with your own eyes, which suits which work, before you
+choose.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, Ekorn::Pipeline::Futures,
+Future::AsyncAwait and IO::Async:
+
+```sh
+cpanm Ekorn::Pipeline::Workers Ekorn::Pipeline::Futures Future::AsyncAwait IO::Async
+```
+
+**The program**
+
+Save this module as `lib/My/Work.pm`:
+
+<!-- file: lib/My/Work.pm -->
+```perl
+package My::Work;
+use v5.36;
+
+# Work that waits a second, as a query or a slow service would.
+sub wait_a_second ($n) {
+    sleep 1;
+    return $n;
+}
+
+# Work that computes for about half a second, with no waiting: counting
+# the primes below 250,000, the slow way.
+sub compute ($n) {
+    my $count = 0;
+    NUMBER: for my $i (2 .. 250_000) {
+        for (my $d = 2; $d * $d <= $i; $d++) {
+            next NUMBER if $i % $d == 0;
+        }
+        $count++;
+    }
+    return $n;
+}
+
+1;
+```
+
+Then save this program as `three-ways.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Future::AsyncAwait;
+use IO::Async::Loop;
+use Time::HiRes qw(time);
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Futures qw(in_futures);
+use Ekorn::Pipeline::Workers qw(in_workers);
+use My::Work ();
+
+my $loop = IO::Async::Loop->new;
+
+# The waiting, as Futures do it: a timer on the loop, in place of sleep.
+async sub wait_a_second ($n) {
+    await $loop->delay_future(after => 1);
+    return $n;
+}
+
+# The computing, as Futures would have to: the same code, in the block.
+async sub compute ($n) {
+    return My::Work::compute($n);
+}
+
+# Run four values through a stage, and give the seconds it took.
+sub timed ($stage) {
+    my $started = time;
+    Ekorn::Pipeline->new($stage)->(1 .. 4);
+    return time - $started;
+}
+
+my %waiting = (
+    'an ordinary stage' => timed(\&My::Work::wait_a_second),
+    'Futures'           => timed(in_futures(4, \&wait_a_second)),
+    'Workers'           => timed(in_workers(4, 'My::Work::wait_a_second')),
+);
+for my $way ('an ordinary stage', 'Futures', 'Workers') {
+    printf "waiting, %s: %d s\n", $way, $waiting{$way};
+}
+# waiting, an ordinary stage: 4 s
+# waiting, Futures: 1 s
+# waiting, Workers: 1 s
+
+my $alone = timed(\&My::Work::compute);
+my %faster = (
+    'Futures' => timed(in_futures(4, \&compute)) < 0.8 * $alone,
+    'Workers' => timed(in_workers(2, 'My::Work::compute')) < 0.8 * $alone,
+);
+for my $way ('Futures', 'Workers') {
+    say "computing, $way faster than an ordinary stage: ", ($faster{$way} ? 'yes' : 'no');
+}
+# computing, Futures faster than an ordinary stage: no
+# computing, Workers faster than an ordinary stage: yes
+```
+
+**How it works**
+
+The same four values go through each way, twice: once with work that
+waits, once with work that computes.
+
+The times are in whole seconds, rounded down, as `%d` gives them, so
+that a fraction for starting workers doesn't show as a second.
+
+**Waiting:** an ordinary stage waits for each in turn, four seconds.
+Futures start all four timers in one process, and wait on them
+together: one second. Workers sleep in four processes at once: one
+second too, plus their start. Both save the waiting. Futures do it
+with less, as nothing starts; Workers do it for work that can't be
+written to wait on a loop, such as a DBI query or a blocking module.
+
+**Computing:** an ordinary stage computes each in turn. Futures do no
+better: an `async sub` with no `await` in it runs straight through,
+in your one process, one value after another. Workers compute on two
+cores at once, and take about half as long.
+
+So the split between the two distributions is what the work waits for:
+
+- **Waits on I/O a library can wait on asynchronously,** such as
+  Mojo::UserAgent or IO::Async: Ekorn::Pipeline::Futures.
+- **Blocks, or computes:** Ekorn::Pipeline::Workers.
+- **Neither, as it's quick:** an ordinary stage.
+
+**What can go wrong**
+
+The times are your computer's. On one with a single free core, the
+workers can't compute faster either, and the last line says no. That's
+the lesson too: Workers can only use the cores there are.
+
+**Where next**
+
+[Fetch, then compute: Futures feeding Workers](#fetch-then-compute-futures-feeding-workers).
+
+### Fetch, then compute: Futures feeding Workers
+
+**The problem**
+
+Your work has two halves: fetch something, which waits on the network,
+then compute on it, which keeps the CPU busy. You'd like each half
+done the way that suits it.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, Ekorn::Pipeline::Futures,
+Future::AsyncAwait and IO::Async, as before.
+
+**The program**
+
+Save this module as `lib/My/Primes.pm`:
+
+<!-- file: lib/My/Primes.pm -->
+```perl
+package My::Primes;
+use v5.36;
+
+# Count the primes below a page's limit, the slow way: the computing
+# half, for the workers.
+sub of_page ($page) {
+    my $count = 0;
+    NUMBER: for my $i (2 .. $page->{limit} - 1) {
+        for (my $d = 2; $d * $d <= $i; $d++) {
+            next NUMBER if $i % $d == 0;
+        }
+        $count++;
+    }
+    return "$page->{name}: $count primes";
+}
+
+1;
+```
+
+Then save this program as `fetch-compute.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Future::AsyncAwait;
+use IO::Async::Loop;
+use Time::HiRes qw(time);
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Futures qw(in_futures);
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+my $loop = IO::Async::Loop->new;
+
+# The fetching half. This stands in for a web request, which waits a
+# second, then gives a page: here, a name and a number to count to.
+async sub fetch ($n) {
+    await $loop->delay_future(after => 1);
+    return {name => "page $n", limit => 200_000 + 10_000 * $n};
+}
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_futures(4, \&fetch),
+    in_workers(2, 'My::Primes::of_page'),
+);
+
+my $started = time;
+say for $pipeline->(1 .. 4);
+# page 1: 18807 primes
+# page 2: 19618 primes
+# page 3: 20437 primes
+# page 4: 21221 primes
+say 'faster than one at a time: ', (time - $started < 4 ? 'yes' : 'no');
+# faster than one at a time: yes
+```
+
+**How it works**
+
+The pipeline has two stages, one for each half. `in_futures(4, ...)`
+fetches four pages at once, in your program, waiting on the loop: one
+second for all four. Each page it gives goes on to
+`in_workers(2, ...)`, which counts on two cores at once.
+
+One at a time, it would take four seconds of fetching, then the
+counting. Here the fetching takes one, and the counting is shared.
+
+Each half is written the way its stage needs: the fetch as an
+`async sub` in the program, as Ekorn::Pipeline::Futures has it, and
+the counting as a function in a module, as a worker needs it. What
+crosses between them is a page as a hash, plain data, which a worker
+can be sent.
+
+This recipe is in this guide, not in Futures', because the workers are
+the half with rules to follow: the function in a module, plain data to
+send. Ekorn::Pipeline::Futures' guide links here.
+
+**What can go wrong**
+
+Don't swap the halves' places, putting the fetching in the workers with
+a blocking client, or the counting in Futures' block. The first works,
+but spends a worker, a whole perl, on each request in flight; the
+second computes in your one process, as
+[the recipe before](#one-problem-three-ways-an-ordinary-stage-futures-and-workers)
+showed, gaining nothing.
+
+**Where next**
+
+[Find duplicate files](#find-duplicate-files).
+
+### Find duplicate files
+
+**The problem**
+
+A folder has many files, some of them copies of others under other
+names. You'd like to know which are the same.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers:
+
+```sh
+cpanm Ekorn::Pipeline::Workers
+```
+
+**The program**
+
+Save this module as `lib/My/Checksum.pm`:
+
+<!-- file: lib/My/Checksum.pm -->
+```perl
+package My::Checksum;
+use v5.36;
+use Digest::SHA;
+
+# A file's path and its SHA-256 checksum, read in the worker.
+sub of_file ($path) {
+    return {path => $path, sha256 => Digest::SHA->new(256)->addfile($path)->hexdigest};
+}
+
+1;
+```
+
+Then save this program as `duplicates.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+use Ekorn::Pipeline::Tooling qw(drop_if);
+
+# A folder of files to try it with, two of them the same. Use your own.
+mkdir 'music';
+my %holds = (
+    'music/waterloo.txt' => "Waterloo\n",
+    'music/parklife.txt' => "Parklife\n",
+    'music/copy-of-waterloo.txt' => "Waterloo\n",
+);
+for my $path (sort keys %holds) {
+    open my $out, '>:raw', $path or die "Can't write $path: $!\n";
+    print {$out} $holds{$path};
+    close $out or die "Can't write $path: $!\n";
+}
+
+my $pipeline = Ekorn::Pipeline->new(
+    drop_if { -z $_ },
+    in_workers(4, 'My::Checksum::of_file'),
+);
+
+# Group the paths by checksum, in the program.
+my %paths_of;
+for my $file ($pipeline->(glob 'music/*')) {
+    push @{ $paths_of{ $file->{sha256} } }, $file->{path};
+}
+
+for my $paths (grep { @$_ > 1 } values %paths_of) {
+    say 'the same: ', join ', ', sort @$paths;
+}
+# the same: music/copy-of-waterloo.txt, music/waterloo.txt
+```
+
+**How it works**
+
+`glob 'music/*'` gives the folder's files. `drop_if { -z $_ }` drops
+empty ones before they reach a worker, as any two empty files are the
+same. Each worker reads its files and checksums them, the slow part,
+and sends back the path and checksum.
+
+The grouping is in the program, in a hash of checksums to paths, as it
+needs every file's answer: a worker sees only its own. A checksum with
+more than one path is a set of copies.
+
+**What can go wrong**
+
+A file that can't be read, such as one without permission, makes its
+worker's function die, and the run stops, as
+[chapter 6](#see-a-failure-stop-the-run-in-its-turn) shows. To skip
+such files and carry on, catch the failure in the function, as
+[Keep going](#keep-going-turn-each-failure-into-a-result) does.
+
+**Where next**
+
+[Make a report from a database](#make-a-report-from-a-database).
+
+### Make a report from a database
+
+**The problem**
+
+You'd like a CSV report of the tracks in your database, each with a
+score that takes real computing to work out, written as a file someone
+can open in a spreadsheet.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, DBIx::Squirrel, DBD::SQLite and Text::CSV:
+
+```sh
+cpanm Ekorn::Pipeline::Workers DBIx::Squirrel DBD::SQLite Text::CSV
+```
+
+**The program**
+
+Save this module as `lib/My/Score.pm`:
+
+<!-- file: lib/My/Score.pm -->
+```perl
+package My::Score;
+use v5.36;
+use Digest::SHA qw(sha256);
+
+# A track's score, from its title: hashing it a hundred thousand times
+# stands in for real computing, such as analysing the audio.
+sub of_track ($track) {
+    my $hash = $track->{title};
+    $hash = sha256($hash) for 1 .. 100_000;
+    return {%$track, score => unpack('N', $hash) % 100};
+}
+
+1;
+```
+
+Then save this program as `report.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use DBIx::Squirrel;
+use Ekorn::Pipeline::Workers qw(in_workers);
+use Ekorn::Pipeline::Tooling qw(to_csv);
+
+# A database to try it with. Use your own.
+my $dbh = DBIx::Squirrel->connect('dbi:SQLite:dbname=:memory:', '', '', {RaiseError => 1});
+$dbh->do('CREATE TABLE track (title TEXT, artist TEXT)');
+$dbh->do('INSERT INTO track VALUES (?, ?)', undef, @$_)
+    for ['Parklife', 'Blur'], ['Waterloo', 'Abba'], ['White Room', 'Cream'];
+
+my $written = $dbh->iterate(
+    'SELECT title, artist FROM track ORDER BY title',
+    {ekorn_slice => {}},
+    in_workers(3, 'My::Score::of_track'),
+    to_csv(file => 'report.csv', header => [qw(title artist score)]),
+);
+say "$written tracks in the report";    # 3 tracks in the report
+
+open my $in, '<', 'report.csv' or die "Can't read report.csv: $!\n";
+my($header, @rows) = <$in>;
+print $header;    # title,artist,score
+my $scored = grep { m( ,\d+ \s* \z )x } @rows;
+say scalar(@rows), ' rows, each with a score: ', ($scored == @rows ? 'yes' : 'no');
+# 3 rows, each with a score: yes
+```
+
+**How it works**
+
+The whole report is one pipeline. DBIx::Squirrel's `iterate` is the
+source, reading the tracks as hashes. `in_workers` computes each
+track's score on three cores, and gives back the track with its score
+added. `to_csv` is the sink, writing each, in the order of the query,
+as the workers keep the order. With a sink at its end, `iterate` runs
+the whole query at once, and gives what the sink gives: here, how many
+rows it wrote.
+
+The database is read, and the file written, in the program, on one
+connection and one file. Only the computing is the workers'.
+
+**What can go wrong**
+
+A report that must be all or nothing shouldn't be written straight to
+its final name: if a score fails half way, a half-written report is
+left behind. Write to a temporary name, and rename it once the run
+succeeds.
+
+**Where next**
+
+Chapter 11 has the stages' limits, and every message they give.
