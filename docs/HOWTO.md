@@ -52,6 +52,7 @@ Which one fits depends on what each value's work waits for:
 - [4. Look each key up once, with `once_per`](#4-look-each-key-up-once-with-once_per)
 - [5. Ekorn's parts, around the stages](#5-ekorns-parts-around-the-stages)
 - [6. When things go wrong](#6-when-things-go-wrong)
+- [7. What starting workers costs](#7-what-starting-workers-costs)
 
 ## Before you start: workers, modules and copies
 
@@ -553,7 +554,7 @@ That's the trade the stages make. They pay off when each value's work
 takes far longer than starting a perl, as a second does. They don't
 pay off when it takes microseconds: then the workers' start is all
 you'd measure, and an ordinary stage is faster.
-Chapter 7, what starting workers costs, has the
+[What starting workers costs](#7-what-starting-workers-costs) has the
 numbers.
 
 **What can go wrong**
@@ -3257,4 +3258,432 @@ failure reaches the stage, so nothing is lost.
 
 **Where next**
 
-Chapter 7 measures what starting workers costs.
+[Chapter 7](#7-what-starting-workers-costs) measures what starting
+workers costs.
+
+## 7. What starting workers costs
+
+A worker is a whole new perl, so starting one isn't free. Knowing what
+it costs, and when it's paid, tells you when the stages are worth it.
+The numbers here are from a Mac, and from GitHub's Windows
+runners; yours will differ, so each recipe measures, and says only
+what's true wherever it runs.
+
+- [Measure what starting costs](#measure-what-starting-costs)
+- [Work out whether workers will pay](#work-out-whether-workers-will-pay)
+- [See that an empty run starts nothing](#see-that-an-empty-run-starts-nothing)
+- [Run once over many values, not once a value](#run-once-over-many-values-not-once-a-value)
+- [See work too small to pay](#see-work-too-small-to-pay)
+
+### Measure what starting costs
+
+**The problem**
+
+You'd like to know what starting workers costs on your computer, before
+any work is done.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers:
+
+```sh
+cpanm Ekorn::Pipeline::Workers
+```
+
+**The program**
+
+Save this module as `lib/My/Quick.pm`:
+
+<!-- file: lib/My/Quick.pm -->
+```perl
+package My::Quick;
+use v5.36;
+
+# Work that takes no time at all, so only starting is measured.
+sub same ($value) {
+    return $value;
+}
+
+1;
+```
+
+Then save this program as `start.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Time::HiRes qw(time);
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+for my $workers (1, 4) {
+    my $pipeline = Ekorn::Pipeline->new(
+        in_workers($workers, 'My::Quick::same'),
+    );
+    my $started = time;
+    $pipeline->('one value');
+    printf "%d workers: %.0f ms\n", $workers, 1000 * (time - $started);
+}
+# 1 workers: ... ms
+# 4 workers: ... ms
+```
+
+**How it works**
+
+Each run has one value and no work, so its time is the workers'
+start, and their leaving. On a Mac it's about 13 milliseconds a
+worker: about 13 for one, and about 50 for four. On Windows, starting a
+perl is slower: four take a quarter to half a second there.
+
+The workers start one after another, but are ready together:
+the stage waits for every one before it sends the first value. So the
+cost grows with the number of workers, and is paid once a run.
+
+Each worker loads what your module loads, too. A module that loads a
+large library, or connects to a database in `init`, adds that to every
+worker's start: DBIx::Squirrel, connecting to SQLite, makes four
+workers take about 55 milliseconds on a Mac.
+
+**What can go wrong**
+
+The first run of a program can be slower than the rest, while the
+system reads perl and its modules from disk. Measure a few times
+before you decide.
+
+**Where next**
+
+[Work out whether workers will pay](#work-out-whether-workers-will-pay).
+
+### Work out whether workers will pay
+
+**The problem**
+
+You know roughly how long each value's work takes, and how many values
+there are. You'd like to know, before you change anything, whether
+workers will save time.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Quick.pm`:
+
+<!-- file: lib/My/Quick.pm -->
+```perl
+package My::Quick;
+use v5.36;
+
+sub same ($value) {
+    return $value;
+}
+
+1;
+```
+
+Then save this program as `will-it-pay.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Time::HiRes qw(time);
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+my $workers = 4;
+
+# Measure the start, as the last recipe did.
+my $started = time;
+Ekorn::Pipeline->new(in_workers($workers, 'My::Quick::same'))->(1);
+my $start = time - $started;
+
+# Without workers, the work takes values times seconds. With them, the
+# start, then a share of the work for each worker.
+for my $job ([100, 0.01], [100, 0.00001]) {
+    my($values, $seconds) = @$job;
+    my $without = $values * $seconds;
+    my $with    = $start + $without / $workers;
+    printf "%d values of %g s: %s\n", $values, $seconds,
+        $with < $without ? 'workers pay' : 'an ordinary stage is faster';
+}
+# 100 values of 0.01 s: workers pay
+# 100 values of 1e-05 s: an ordinary stage is faster
+```
+
+**How it works**
+
+This is the sum the stages make you do. Without workers, the work takes
+as long as all its values together. With them, you pay the start once,
+then the work is shared between the workers, as long as there are
+values enough to keep them all busy.
+
+So a hundred values of 10 milliseconds, a second in all, take about a
+quarter of a second with four workers, plus the start: workers pay. A
+hundred values of 10 microseconds take a thousandth of a second
+without workers, far less than starting even one.
+
+Sending a value to a worker and its result back costs too, about 32
+microseconds on a Mac, which this leaves out: it matters only
+when the work for each value is about that small, when workers don't
+pay anyway.
+
+**What can go wrong**
+
+The sum assumes the work can run side by side. Work that waits on one
+thing, such as one database that answers one query at a time, or one
+disk, gains nothing from more workers, however long it takes. And work
+for the CPU gains only up to the number of cores your computer has.
+
+**Where next**
+
+[See that an empty run starts nothing](#see-that-an-empty-run-starts-nothing).
+
+### See that an empty run starts nothing
+
+**The problem**
+
+Sometimes there's nothing to do: the query gives no rows, or the file
+is empty. You'd like to know that you don't pay for workers then.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Started.pm`:
+
+<!-- file: lib/My/Started.pm -->
+```perl
+package My::Started;
+use v5.36;
+
+# Leave a file behind for each worker that starts, in the folder the
+# program names, so the program can count them.
+sub note_start ($folder) {
+    open my $out, '>', "$folder/$$" or die "Can't write: $!\n";
+    close $out;
+    return;
+}
+
+sub same ($value) {
+    return $value;
+}
+
+1;
+```
+
+Then save this program as `empty.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use File::Temp qw(tempdir);
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+for my $values ([], ['one']) {
+    my $folder   = tempdir(CLEANUP => 1);
+    my $pipeline = Ekorn::Pipeline->new(
+        in_workers(4, 'My::Started::same',
+            init      => 'My::Started::note_start',
+            init_args => [$folder],
+        ),
+    );
+    $pipeline->(@$values);
+    my @started = glob "$folder/*";
+    say scalar(@$values), ' values: ', scalar(@started), ' workers started';
+}
+# 0 values: 0 workers started
+# 1 values: 4 workers started
+```
+
+**How it works**
+
+The stage starts its workers when the first value reaches it, not when
+the pipeline is made, nor when the run starts. A run with no values
+never reaches that point, so it starts none, and costs nothing.
+
+**What can go wrong**
+
+The reverse holds too: a run of one value starts every worker you
+asked for, though only one has work. If many of your runs are tiny,
+ask for fewer workers, or run once over them all, as the next recipe
+does.
+
+**Where next**
+
+[Run once over many values, not once a value](#run-once-over-many-values-not-once-a-value).
+
+### Run once over many values, not once a value
+
+**The problem**
+
+Your program calls the pipeline in a loop, once for each value. You'd
+like to know what that costs, against one run over them all.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Started.pm`:
+
+<!-- file: lib/My/Started.pm -->
+```perl
+package My::Started;
+use v5.36;
+
+# Leave a file behind for each worker that starts.
+sub note_start ($folder) {
+    open my $out, '>', "$folder/$$" or die "Can't write: $!\n";
+    close $out;
+    return;
+}
+
+sub same ($value) {
+    return $value;
+}
+
+1;
+```
+
+Then save this program as `once.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use File::Temp qw(tempdir);
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+my @names = qw(Abba Blur Cream Doves Elbow);
+
+for my $how ('a run for each', 'one run for all') {
+    my $folder   = tempdir(CLEANUP => 1);
+    my $pipeline = Ekorn::Pipeline->new(
+        in_workers(2, 'My::Started::same',
+            init      => 'My::Started::note_start',
+            init_args => [$folder],
+        ),
+    );
+    if ($how eq 'a run for each') {
+        $pipeline->($_) for @names;
+    }
+    else {
+        $pipeline->(@names);
+    }
+    my @started = glob "$folder/*";
+    say "$how: ", scalar(@started), ' workers started';
+}
+# a run for each: 10 workers started
+# one run for all: 2 workers started
+```
+
+**How it works**
+
+Each run of the pipeline has its own workers, started at its first
+value and ended with it. Called five times, the pipeline starts two
+workers five times: ten workers, for five values. Called once, with all
+five, it starts two.
+
+So give a pipeline all its values in one run: as a list, or from a
+source, as `$pipeline->iterator(from_file($path))->all` does in
+[chapter 5](#look-up-each-name-listed-in-a-file).
+
+A run doesn't keep its workers for the next, so that nothing one run
+left in a worker, such as a table loaded for one query, can surprise
+the next.
+
+**What can go wrong**
+
+A program that can't gather its values first, because each comes as
+it happens, such as lines from a socket, can still use one run: give
+the pipeline a source that waits for the next value, and the workers
+stay up for as long as the source keeps giving.
+
+**Where next**
+
+[See work too small to pay](#see-work-too-small-to-pay).
+
+### See work too small to pay
+
+**The problem**
+
+You'd like to see, with real numbers, what happens when the work is
+too small for workers.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Quick.pm`:
+
+<!-- file: lib/My/Quick.pm -->
+```perl
+package My::Quick;
+use v5.36;
+
+# Work that takes microseconds: doubling a number.
+sub double ($n) {
+    return 2 * $n;
+}
+
+1;
+```
+
+Then save this program as `too-small.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Time::HiRes qw(time);
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+use My::Quick ();
+
+my @numbers = 1 .. 1000;
+
+my $started = time;
+my @plain   = Ekorn::Pipeline->new(\&My::Quick::double)->(@numbers);
+my $plain   = time - $started;
+
+$started = time;
+my @in_workers = Ekorn::Pipeline->new(in_workers(4, 'My::Quick::double'))->(@numbers);
+my $workers    = time - $started;
+
+say 'the same results: ', ("@plain" eq "@in_workers" ? 'yes' : 'no');    # the same results: yes
+say 'the ordinary stage was faster: ', ($plain < $workers ? 'yes' : 'no');
+# the ordinary stage was faster: yes
+```
+
+**How it works**
+
+`\&My::Quick::double` as a stage of its own, with no workers, runs the
+function in your program: doubling a thousand numbers takes well
+under a millisecond. In four workers, each number crosses to a worker and back,
+tens of microseconds each, after the workers' start: tens of
+milliseconds in all.
+
+Both give the same results, in the same order. Only the time differs,
+and here the workers lose.
+
+**What can go wrong**
+
+Batching can rescue small work: send a worker a hundred numbers at a
+time, as one value, and have the function do them all, so each crossing
+carries a hundred times the work. Ekorn's `batch` stage, before the
+workers, makes the batches.
+
+**Where next**
+
+Chapter 8 puts workers to work for the CPU.
