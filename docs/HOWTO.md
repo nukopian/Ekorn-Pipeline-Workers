@@ -48,6 +48,7 @@ Which one fits depends on what each value's work waits for:
 - [Before you start: workers, modules and copies](#before-you-start-workers-modules-and-copies)
 - [1. First steps](#1-first-steps)
 - [2. Setting each worker up](#2-setting-each-worker-up)
+- [3. Databases, with DBIx::Squirrel](#3-databases-with-dbixsquirrel)
 
 ## Before you start: workers, modules and copies
 
@@ -1235,7 +1236,7 @@ print $@;
 
 The fix is to send the path, and let each worker open the file itself.
 The same goes for a database handle: send what to connect with, and let
-each worker connect, as chapter 3
+each worker connect, as [chapter 3](#3-databases-with-dbixsquirrel)
 does.
 
 **Where next**
@@ -1415,4 +1416,378 @@ and add them up in a stage after, in your program.
 
 **Where next**
 
-Chapter 3 connects each worker to a database.
+[Chapter 3](#3-databases-with-dbixsquirrel) connects each worker to a
+database.
+
+## 3. Databases, with DBIx::Squirrel
+
+A database query through the DBI stops your program until the answer
+comes. That's the work these stages are for: each worker runs its own
+queries, on its own connection, while the others run theirs.
+
+The recipes use DBIx::Squirrel, a DBI wrapper that runs a query's rows
+through Ekorn stages, and SQLite, a database in a file, so they run
+anywhere. With your own database, only the connection details change.
+
+- [Run slow queries side by side, each worker connecting for itself](#run-slow-queries-side-by-side-each-worker-connecting-for-itself)
+- [Send rows to the workers, and write the results back in your program](#send-rows-to-the-workers-and-write-the-results-back-in-your-program)
+- [Send rows as hashes, not objects](#send-rows-as-hashes-not-objects)
+
+### Run slow queries side by side, each worker connecting for itself
+
+**The problem**
+
+You have a list of names, and a query to run for each, which takes a
+second. One after another, they take a second each. You'd like them run
+side by side, each on a connection of its own.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, DBIx::Squirrel, and DBD::SQLite, for the
+database in the recipe:
+
+```sh
+cpanm Ekorn::Pipeline::Workers DBIx::Squirrel DBD::SQLite
+```
+
+**The program**
+
+Save this module as `lib/My/Bands.pm`:
+
+<!-- file: lib/My/Bands.pm -->
+```perl
+package My::Bands;
+use v5.36;
+use DBIx::Squirrel;
+
+# Connect, once in each worker, as it starts.
+sub connect_to ($dsn) {
+    my $dbh = DBIx::Squirrel->connect($dsn, '', '', {RaiseError => 1});
+
+    # SQLite answers at once, so this gives it a function, pause, that
+    # waits, to stand in for a busy server. Leave it out for yours.
+    $dbh->sqlite_create_function('pause', 1, sub ($seconds) { sleep $seconds });
+
+    return $dbh;
+}
+
+# A query for one name, on this worker's connection.
+sub formed ($name, $dbh) {
+    my $band = $dbh->selectrow_hashref(
+        'SELECT formed, pause(1) FROM band WHERE name = ?', undef, $name,
+    );
+    return "$$ found $name, formed $band->{formed}";
+}
+
+# Disconnect, as the worker leaves.
+sub disconnect ($dbh) {
+    $dbh->disconnect;
+    return;
+}
+
+1;
+```
+
+Then save this program as `queries.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use File::Temp qw(tempdir);
+use Time::HiRes qw(time);
+use DBIx::Squirrel;
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+# A database to try it with, in a file. Use your own.
+my $dsn = 'dbi:SQLite:dbname=' . tempdir(CLEANUP => 1) . '/music.db';
+my $dbh = DBIx::Squirrel->connect($dsn, '', '', {RaiseError => 1});
+$dbh->do('CREATE TABLE band (name TEXT, formed INTEGER)');
+$dbh->do('INSERT INTO band VALUES (?, ?)', undef, @$_)
+    for ['Abba', 1972], ['Blur', 1988], ['Cream', 1966];
+$dbh->disconnect;
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(3, 'My::Bands::formed',
+        init      => 'My::Bands::connect_to',
+        init_args => [$dsn],
+        done      => 'My::Bands::disconnect',
+    ),
+);
+
+my $started = time;
+say for $pipeline->(qw(Abba Blur Cream));
+# ... found Abba, formed 1972
+# ... found Blur, formed 1988
+# ... found Cream, formed 1966
+printf "took %.0f s\n", time - $started;    # took 1 s
+```
+
+**How it works**
+
+The program makes the database, then disconnects. It sends the workers
+only `$dsn`, the string that says where the database is, in
+`init_args`.
+
+Each worker connects for itself, in `init`, and keeps the handle for
+its run. `formed` is given that handle after each name, and runs the
+query on it. So three queries run at once, on three connections, and
+the three seconds of waiting take one. `done` disconnects each, as the
+run ends.
+
+With your own database, `$dsn` is its data source, such as
+`dbi:Pg:dbname=music`, and the user name and password go in
+`init_args` too.
+
+**What can go wrong**
+
+Don't send a worker your program's own handle. It can't be copied, and
+a connection mustn't be shared between processes in any case:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use DBIx::Squirrel;
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+my $dbh = DBIx::Squirrel->connect('dbi:SQLite:dbname=:memory:', '', '', {RaiseError => 1});
+
+# A mistake: the program's handle, sent to the workers.
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(2, 'My::Bands::formed',
+        init      => 'My::Bands::connect_to',
+        init_args => [$dbh],
+    ),
+);
+eval { $pipeline->(qw(Abba Blur)) };
+print $@;
+# Pipeline stage #1 failed at ...
+#     in_workers can't send its init_args to a worker: Can't store CODE items at ...
+```
+
+The fix is the recipe's: send what to connect with, and let each worker
+connect. Your program's handle is safe while the workers run, as no
+worker has a copy of it to close.
+
+Each worker is a connection, so ask for no more workers than your
+database will take connections, leaving room for everything else
+that connects to it.
+
+**Where next**
+
+[Send rows to the workers, and write the results back in your program](#send-rows-to-the-workers-and-write-the-results-back-in-your-program).
+
+### Send rows to the workers, and write the results back in your program
+
+**The problem**
+
+A table needs a column filled in, row by row, by work that takes a
+second a row: a call to a slow service, say. You'd like the work done
+side by side, and the answers written back to the table.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, DBIx::Squirrel and DBD::SQLite, as before.
+
+**The program**
+
+Save this module as `lib/My/Lengths.pm`:
+
+<!-- file: lib/My/Lengths.pm -->
+```perl
+package My::Lengths;
+use v5.36;
+
+my %seconds = (Parklife => 187, Waterloo => 164, 'White Room' => 298);
+
+# Find a track's length, from its row. The sleep stands in for a slow
+# service. It gives back what the program needs to write the answer.
+sub length_of ($track) {
+    sleep 1;
+    return {id => $track->{id}, length => $seconds{ $track->{title} }};
+}
+
+1;
+```
+
+Then save this program as `fill-in.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use DBIx::Squirrel;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+# A database to try it with, with no lengths yet. Use your own.
+my $dbh = DBIx::Squirrel->connect('dbi:SQLite:dbname=:memory:', '', '', {RaiseError => 1});
+$dbh->do('CREATE TABLE track (id INTEGER PRIMARY KEY, title TEXT, length INTEGER)');
+$dbh->do('INSERT INTO track (title) VALUES (?)', undef, $_)
+    for 'Parklife', 'Waterloo', 'White Room';
+
+# Write a track's length back, here, in the program.
+sub save ($found) {
+    $dbh->do('UPDATE track SET length = ? WHERE id = ?', undef, $found->{length}, $found->{id});
+    return $found->{id};
+}
+
+my @saved = $dbh->iterate(
+    'SELECT id, title FROM track WHERE length IS NULL',
+    {ekorn_slice => {}},
+    in_workers(3, 'My::Lengths::length_of'),
+    \&save,
+)->all;
+say scalar(@saved), ' rows filled in';    # 3 rows filled in
+
+for my $track (@{ $dbh->selectall_arrayref('SELECT title, length FROM track ORDER BY id') }) {
+    say "$track->[0]: $track->[1] s";
+}
+# Parklife: 187 s
+# Waterloo: 164 s
+# White Room: 298 s
+```
+
+**How it works**
+
+`$dbh->iterate($sql, @stages)` runs the query, and passes each row
+through the stages after it. `{ekorn_slice => {}}` asks for each row as
+a hash, `{id => 1, title => 'Parklife'}`, which is what crosses to a
+worker best, as [the next recipe](#send-rows-as-hashes-not-objects)
+says.
+
+`in_workers` sends each row to a worker, a copy, as always, and
+`length_of` gives back the row's id and its length. `\&save` is an
+ordinary stage after it, in the program, which writes each answer with
+an `UPDATE`. `->all` runs it all.
+
+So the workers never touch the database. Only the slow work is theirs;
+the reading and writing stay in the program, on its one connection.
+That keeps every write in one place, in one order, which matters for
+SQLite, where only one connection may write at a time, and makes a
+transaction around the writes possible, on any database.
+
+This program needs no `init`, as the workers need no connection. When
+the work itself is a query, as in
+[the recipe before](#run-slow-queries-side-by-side-each-worker-connecting-for-itself),
+each worker connects for itself.
+
+**What can go wrong**
+
+The rows come from a query that's still running while `save` writes:
+DBIx::Squirrel reads them a few at a time. That's fine on SQLite and
+most databases, on the same connection. If yours objects, read the
+rows first, with `->all`, then run the pipeline over them.
+
+**Where next**
+
+[Send rows as hashes, not objects](#send-rows-as-hashes-not-objects).
+
+### Send rows as hashes, not objects
+
+**The problem**
+
+DBIx::Squirrel's `results` gives each row as an object, with a method
+for each column, such as `$row->title`. You'd like to use those
+methods in a worker.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, DBIx::Squirrel and DBD::SQLite, as before.
+
+**The program**
+
+Save this module as `lib/My/Titles.pm`:
+
+<!-- file: lib/My/Titles.pm -->
+```perl
+package My::Titles;
+use v5.36;
+
+# Shout a track's title, from its row, given as a hash.
+sub shout ($track) {
+    return uc $track->{title};
+}
+
+1;
+```
+
+Then save this program as `hashes.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use DBIx::Squirrel;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+# A database to try it with. Use your own.
+my $dbh = DBIx::Squirrel->connect('dbi:SQLite:dbname=:memory:', '', '', {RaiseError => 1});
+$dbh->do('CREATE TABLE track (title TEXT)');
+$dbh->do('INSERT INTO track VALUES (?)', undef, $_) for 'Parklife', 'Waterloo';
+
+say for $dbh->iterate(
+    'SELECT title FROM track',
+    {ekorn_slice => {}},
+    in_workers(2, 'My::Titles::shout'),
+)->all;
+# PARKLIFE
+# WATERLOO
+```
+
+**How it works**
+
+A row as a hash is plain data, so its copy in the worker is just like
+the original: `$track->{title}` works there as here.
+
+A row object from `results` is different. Its class, with the method
+for each column, is made by DBIx::Squirrel as the query runs, in your
+program. A worker never ran the query, so the copy it gets is an object
+of a class with no methods.
+
+**What can go wrong**
+
+Send a worker a row from `results`, and calling a column's method there
+fails. To see it, save this as `lib/My/Titles.pm`, in place of the
+module above:
+
+<!-- file: lib/My/Titles.pm -->
+```perl
+package My::Titles;
+use v5.36;
+
+# A mistake: a column's method, on a row object from results.
+sub shout ($track) {
+    return uc $track->title;
+}
+
+1;
+```
+
+Then run this:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use DBIx::Squirrel;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+my $dbh = DBIx::Squirrel->connect('dbi:SQLite:dbname=:memory:', '', '', {RaiseError => 1});
+$dbh->do('CREATE TABLE track (title TEXT)');
+$dbh->do('INSERT INTO track VALUES (?)', undef, 'Parklife');
+
+eval { $dbh->results('SELECT title FROM track', in_workers(2, 'My::Titles::shout'))->all };
+print $@;
+# Pipeline stage #1 failed at ...
+#     Can't locate object method "title" via package "DBIx::Squirrel::Result::Row_..." at ...
+```
+
+The fix is the recipe's: read the rows with `iterate`, as hashes, or
+send the worker only the columns it needs.
+
+**Where next**
+
+Chapter 4 looks each key up only once, however many rows share it.
