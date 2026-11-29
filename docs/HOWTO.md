@@ -382,10 +382,11 @@ package My::Slow;
 use v5.36;
 
 # This stands in for a slow look-up, such as a database query.
-# It waits for one second, then gives its answer.
+# It waits for one second, then gives its answer, after the number of
+# the process it ran in, which Perl keeps in $$.
 sub look_up ($name) {
     sleep 1;
-    return "found $name";
+    return "$$ found $name";
 }
 
 1;
@@ -406,11 +407,13 @@ my $pipeline = Ekorn::Pipeline->new(
     in_workers(3, 'My::Slow::look_up'),
 );
 
+say "$$ is the program";    # ... is the program
+
 my $started = time;
 say for $pipeline->(qw(Abba Blur Cream));
-# found Abba
-# found Blur
-# found Cream
+# ... found Abba
+# ... found Blur
+# ... found Cream
 printf "took %.0f s\n", time - $started;    # took 1 s
 ```
 
@@ -440,6 +443,10 @@ When the first name reaches the stage, it starts three workers. It
 sends each a name, and each runs `look_up` on its own, at the same time
 as the others. So the three seconds of sleeping happen together, and
 the run takes about one second, not three.
+
+Each line starts with the number of the process that did the work:
+three different numbers, none of them the program's. Yours will differ
+from run to run, as a new process gets a new number.
 
 The results come out in the order the names went in, whichever worker
 finished first. When the run is over, the workers leave.
@@ -490,10 +497,10 @@ Save this module as `lib/My/Slow.pm`:
 package My::Slow;
 use v5.36;
 
-# A look-up that takes one second.
+# A look-up that takes one second, giving the number of its process.
 sub look_up ($name) {
     sleep 1;
-    return "found $name";
+    return "$$ found $name";
 }
 
 1;
@@ -572,10 +579,10 @@ Save this module as `lib/My/Slow.pm`:
 package My::Slow;
 use v5.36;
 
-# A look-up that takes one second.
+# A look-up that takes one second, giving the number of its process.
 sub look_up ($name) {
     sleep 1;
-    return "found $name";
+    return "$$ found $name";
 }
 
 1;
@@ -658,11 +665,11 @@ package My::Uneven;
 use v5.36;
 
 # Abba takes longest, Blur the least.
-my %seconds = (Abba => 1, Blur => 0.2, Cream => 0.5);
+my %seconds = (Abba => 2, Blur => 0.2, Cream => 1);
 
 sub look_up ($name) {
     sleep $seconds{$name};
-    return "found $name";
+    return "$$ found $name";
 }
 
 1;
@@ -682,9 +689,9 @@ my $pipeline = Ekorn::Pipeline->new(
 );
 
 say for $pipeline->(qw(Abba Blur Cream));
-# found Abba
-# found Blur
-# found Cream
+# ... found Abba
+# ... found Blur
+# ... found Cream
 ```
 
 **How it works**
@@ -733,11 +740,11 @@ package My::Uneven;
 use v5.36;
 
 # Abba takes longest, Blur the least.
-my %seconds = (Abba => 1, Blur => 0.2, Cream => 0.5);
+my %seconds = (Abba => 2, Blur => 0.2, Cream => 1);
 
 sub look_up ($name) {
     sleep $seconds{$name};
-    return "found $name";
+    return "$$ found $name";
 }
 
 1;
@@ -757,9 +764,9 @@ my $pipeline = Ekorn::Pipeline->new(
 );
 
 say for $pipeline->(qw(Abba Blur Cream));
-# found Blur
-# found Cream
-# found Abba
+# ... found Blur
+# ... found Cream
+# ... found Abba
 ```
 
 **How it works**
@@ -911,10 +918,10 @@ Save this module as `lib/My/Slow.pm`:
 package My::Slow;
 use v5.36;
 
-# A look-up that takes one second.
+# A look-up that takes one second, giving the number of its process.
 sub look_up ($name) {
     sleep 1;
-    return "found $name";
+    return "$$ found $name";
 }
 
 1;
@@ -934,10 +941,11 @@ my $pipeline = Ekorn::Pipeline->new(
     in_workers(3, \&My::Slow::look_up),
 );
 
+say "$$ is the program";    # ... is the program
 say for $pipeline->(qw(Abba Blur Cream));
-# found Abba
-# found Blur
-# found Cream
+# ... found Abba
+# ... found Blur
+# ... found Cream
 ```
 
 **How it works**
@@ -945,7 +953,9 @@ say for $pipeline->(qw(Abba Blur Cream));
 `\&My::Slow::look_up` is a reference to the function. The stage asks
 Perl for its name, `My::Slow::look_up`, and sends the workers the
 name, as before: a worker can't be sent the code itself. So the two
-ways of naming the function do the same.
+ways of naming the function do the same, and the process numbers show
+the work still ran in the workers, not in the program, though the
+program has the function loaded too.
 
 A reference catches a misspelt name when the program is compiled,
 under `use strict`, which `use v5.36` turns on, if the module is
