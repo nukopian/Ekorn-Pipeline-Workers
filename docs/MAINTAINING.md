@@ -54,8 +54,9 @@ distribution's name in place of Ekorn-Pipeline's. What differs:
   `scripts/manuals`, `xt/manuals.t` and `xt/lib/Examples.pm` are
   Ekorn's, copied; a change to them that suits Ekorn's copies goes to
   those too, and to Futures'. `xt/lib/Programs.pm`, which finds the
-  modules a doc saves and runs its programs, is this distribution's
-  own. A PDF of either, for reading, is
+  modules a doc saves and runs its programs, and `xt/examples.t` are
+  this distribution's own, which Futures copies; a change to either
+  goes to its copy too. A PDF of either, for reading, is
   `scripts/readme-pdf.sh docs/HOWTO.md` or `docs/REFERENCE.md`.
 - **The recipes need Ekorn::Pipeline::Futures,** which isn't on CPAN
   until its first release, so `cpanfile` doesn't name it yet, and CI
