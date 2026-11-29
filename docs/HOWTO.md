@@ -51,6 +51,7 @@ Which one fits depends on what each value's work waits for:
 - [3. Databases, with DBIx::Squirrel](#3-databases-with-dbixsquirrel)
 - [4. Look each key up once, with `once_per`](#4-look-each-key-up-once-with-once_per)
 - [5. Ekorn's parts, around the stages](#5-ekorns-parts-around-the-stages)
+- [6. When things go wrong](#6-when-things-go-wrong)
 
 ## Before you start: workers, modules and copies
 
@@ -2775,4 +2776,485 @@ nothing for isn't counted, and one it gives two for counts twice.
 
 **Where next**
 
-Chapter 6 is for when things go wrong.
+[Chapter 6](#6-when-things-go-wrong) is for when things go wrong.
+
+## 6. When things go wrong
+
+Work fails: a record is missing, a service refuses, a worker crashes.
+These recipes show what the stages do with each failure, and how to
+choose what happens instead. The rule throughout is Ekorn's own: a
+failure is passed on in its turn, after the results before it, as a
+plain stage's would be.
+
+- [See a failure stop the run, in its turn](#see-a-failure-stop-the-run-in-its-turn)
+- [Keep going: turn each failure into a result](#keep-going-turn-each-failure-into-a-result)
+- [Catch an error object by its class](#catch-an-error-object-by-its-class)
+- [Stop the run from inside the function](#stop-the-run-from-inside-the-function)
+- [Know when a worker dies](#know-when-a-worker-dies)
+- [Know what a failure at the end costs](#know-what-a-failure-at-the-end-costs)
+
+### See a failure stop the run, in its turn
+
+**The problem**
+
+One of your look-ups fails. You'd like to know what happens to the
+results before it, and to the rest.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers:
+
+```sh
+cpanm Ekorn::Pipeline::Workers
+```
+
+**The program**
+
+Save this module as `lib/My/Tracks.pm`:
+
+<!-- file: lib/My/Tracks.pm -->
+```perl
+package My::Tracks;
+use v5.36;
+use Time::HiRes qw(sleep);
+
+# Look a track up. Track 3 is missing.
+sub look_up ($n) {
+    sleep 0.1;
+    die "no track $n\n" if $n == 3;
+    return "track $n";
+}
+
+1;
+```
+
+Then save this program as `fails.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+use Ekorn::Pipeline::Tooling qw(peek);
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(2, 'My::Tracks::look_up'),
+    peek { say "got $_" },
+);
+
+eval { $pipeline->(1 .. 6) };
+print "failed: $@";
+# got track 1
+# got track 2
+# failed: Pipeline stage #1 failed at ...
+#     no track 3
+```
+
+**How it works**
+
+`peek { ... }` sees each result go by, and passes it on unchanged: here
+it says what got past the workers' stage.
+
+Track 3's look-up dies in its worker. The stage sends the error back,
+and throws it in the program in its turn: after tracks 1 and 2, which
+have already gone on, and before anything after it. The run ends
+there, the workers with it, and no track after 3 goes on, even those
+already looked up.
+
+Ekorn wraps the error, as it does for any stage, saying which stage
+failed and where the pipeline was run, then the function's own message.
+
+**What can go wrong**
+
+Nothing more here, but stopping everything for one missing track is
+often not what you want. The next recipe keeps going.
+
+**Where next**
+
+[Keep going: turn each failure into a result](#keep-going-turn-each-failure-into-a-result).
+
+### Keep going: turn each failure into a result
+
+**The problem**
+
+A missing track shouldn't stop the run. You'd like every track that's
+there, and a note of each that isn't.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Tracks.pm`:
+
+<!-- file: lib/My/Tracks.pm -->
+```perl
+package My::Tracks;
+use v5.36;
+use experimental qw(try);
+use Time::HiRes qw(sleep);
+
+sub look_up ($n) {
+    sleep 0.1;
+    die "no track $n\n" if $n == 3;
+    return "track $n";
+}
+
+# Look a track up, and give back either the track or the failure, as a
+# hash, so no failure leaves the worker.
+sub look_up_safely ($n) {
+    try {
+        return {n => $n, track => look_up($n)};
+    }
+    catch ($error) {
+        chomp $error;
+        return {n => $n, error => $error};
+    }
+}
+
+1;
+```
+
+Then save this program as `keep-going.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(2, 'My::Tracks::look_up_safely'),
+);
+
+for my $result ($pipeline->(1 .. 4)) {
+    say $result->{error} // $result->{track};
+}
+# track 1
+# track 2
+# no track 3
+# track 4
+```
+
+**How it works**
+
+`look_up_safely` catches the failure in the worker, with `try` and
+`catch`, and gives it back as a result, a hash with an `error` key.
+Nothing dies, so the stage sees four ordinary results, and the run
+goes on to the end. Your program tells them apart by the key.
+
+`use experimental qw(try)` turns on `try` and `catch` without a
+warning, as they're still marked experimental on the Perls this guide
+supports.
+
+**What can go wrong**
+
+Catch only what you expect. A failure that means something is really
+wrong, such as a lost database connection, is better left to stop the
+run, or every value after it fails too, one at a time.
+
+**Where next**
+
+[Catch an error object by its class](#catch-an-error-object-by-its-class).
+
+### Catch an error object by its class
+
+**The problem**
+
+Your look-ups die with an exception object, of a class of your own,
+and you'd like to catch that class in your program, as you would if
+the work weren't in workers.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Tracks.pm`:
+
+<!-- file: lib/My/Tracks.pm -->
+```perl
+package My::Tracks;
+use v5.36;
+
+# An exception of our own: a track that isn't there.
+package My::Tracks::Missing {
+    sub new ($class, $n) { return bless {n => $n}, $class }
+    sub n ($self)        { return $self->{n} }
+}
+
+sub look_up ($n) {
+    die My::Tracks::Missing->new($n) if $n == 3;
+    return "track $n";
+}
+
+1;
+```
+
+Then save this program as `by-class.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+use My::Tracks ();
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(2, 'My::Tracks::look_up'),
+);
+
+my @tracks = eval { $pipeline->(1 .. 4) };
+if ($@ isa My::Tracks::Missing) {
+    say 'track ', $@->n, ' is missing';    # track 3 is missing
+}
+```
+
+**How it works**
+
+The object dies in a worker, and crosses back the way a value does, as
+a copy. The stage throws the copy in your program, as it was: Ekorn
+doesn't wrap an object, so `$@` is the object itself, and `isa` finds
+its class.
+
+`use My::Tracks ()` loads the class in your program too. The copy
+keeps its class's name, but its methods, such as `n`, come from the
+class your program loaded.
+
+**What can go wrong**
+
+An object that can't be copied, such as one holding an open file,
+can't cross. The stage gives its message instead, as a string, as
+`"$@"` would show it. If your program matches on the class, give your
+exceptions plain data inside.
+
+**Where next**
+
+[Stop the run from inside the function](#stop-the-run-from-inside-the-function).
+
+### Stop the run from inside the function
+
+**The problem**
+
+Your function can tell when there's no point going on, such as when it
+finds what you were looking for. You'd like it to stop the run, not
+fail it.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Search.pm`:
+
+<!-- file: lib/My/Search.pm -->
+```perl
+package My::Search;
+use v5.36;
+use Ekorn::Pipeline::Stop qw(Stop);
+
+# Look through a page of results, and stop the run on finding Waterloo.
+sub search ($page) {
+    return Stop("found Waterloo on page $page") if $page == 3;
+    return "nothing on page $page";
+}
+
+1;
+```
+
+Then save this program as `stop.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(2, 'My::Search::search'),
+);
+
+say for $pipeline->(1 .. 10);
+# nothing on page 1
+# nothing on page 2
+# found Waterloo on page 3
+```
+
+**How it works**
+
+`Stop(...)`, from Ekorn::Pipeline::Stop, stops the run, passing on what
+it's given as its last results. It's not an error: the run ends
+normally, and gives what it got.
+
+In a worker, the stop crosses back like a result, and the stage stops
+the run in its turn: after pages 1 and 2, with page 3's message, and
+nothing after it, though other workers may already have searched pages
+4 and 5. Their answers are dropped, and the workers end.
+
+**What can go wrong**
+
+`Stop` dies with the stop, so don't call it inside your own `eval` or
+`try` in the function, or you'll catch it yourself. Call it where it
+can reach the stage.
+
+**Where next**
+
+[Know when a worker dies](#know-when-a-worker-dies).
+
+### Know when a worker dies
+
+**The problem**
+
+Something kills a worker in the middle of a value: a library crashes,
+or calls `exit`. You'd like to know which value it was working on.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Fragile.pm`:
+
+<!-- file: lib/My/Fragile.pm -->
+```perl
+package My::Fragile;
+use v5.36;
+
+# Value 2 ends the worker's whole perl, as a crash in a library would.
+sub process ($n) {
+    exit 3 if $n == 2;
+    return "did $n";
+}
+
+1;
+```
+
+Then save this program as `dies.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(2, 'My::Fragile::process'),
+);
+
+eval { $pipeline->(1 .. 4) };
+print $@;
+# Pipeline stage #1 failed at ...
+#     in_workers' worker ... exited, status ..., with value #2
+```
+
+**How it works**
+
+A worker that goes without sending a result back can't say why, but
+the stage knows which value it had. So the run fails with that value's
+number, counted from 1, the worker's process number, and its exit
+status, in its turn, as an error in the function would be.
+
+An `exit` in a worker ends only that worker's perl, a process of its
+own, never your program.
+
+**What can go wrong**
+
+What a worker prints goes to your program's output. When that's a file
+or a pipe, rather than your screen, perl holds it in the worker until
+it has a block of it, or leaves, so it can come out late, mixed with
+your program's. Give back what you'd print, as a result, and print it
+in your program, as every recipe here does.
+
+**Where next**
+
+[Know what a failure at the end costs](#know-what-a-failure-at-the-end-costs).
+
+### Know what a failure at the end costs
+
+**The problem**
+
+You've seen that results before a failure go on first. There's one
+case where they don't, and it's worth knowing when.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Tracks.pm`:
+
+<!-- file: lib/My/Tracks.pm -->
+```perl
+package My::Tracks;
+use v5.36;
+use Time::HiRes qw(sleep);
+
+# Look a track up. Track 3, the last, is missing.
+sub look_up ($n) {
+    sleep 0.1;
+    die "no track $n\n" if $n == 3;
+    return "track $n";
+}
+
+1;
+```
+
+Then save this program as `at-the-end.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+use Ekorn::Pipeline::Tooling qw(peek);
+
+for my $stage (
+    ['one at a time', in_workers(1, 'My::Tracks::look_up', window => 1)],
+    ['three at once', in_workers(3, 'My::Tracks::look_up')],
+) {
+    my($name, $workers) = @$stage;
+    my @seen;
+    my $pipeline = Ekorn::Pipeline->new(
+        $workers,
+        peek { push @seen, $_ },
+    );
+    eval { $pipeline->(1 .. 3) };
+    say "$name: ", scalar(@seen), ' went on before the failure';
+}
+# one at a time: 2 went on before the failure
+# three at once: 0 went on before the failure
+```
+
+**How it works**
+
+`window => 1` lets the stage send only one value before it waits for
+its result, so with one worker, tracks 1 and 2 go on as each is given,
+and track 3's failure comes after them.
+
+With three workers, all three tracks are still with the workers when
+the values run out. Then the stage's *flush* gives what's left, and a
+flush can't give some results and then die: the failure takes the
+results with it. That's a limit of every Ekorn stage that holds values
+back, not only these.
+
+**What can go wrong**
+
+This bites when the failure is in the last few values, about twice as
+many as you have workers. Catch failures in the function, as
+[Keep going](#keep-going-turn-each-failure-into-a-result) does, and no
+failure reaches the stage, so nothing is lost.
+
+**Where next**
+
+Chapter 7 measures what starting workers costs.
