@@ -66,6 +66,38 @@ subtest
         'something else';
     };
 
+subtest 'options checked as the stage is made' => sub {
+    # So that a misspelt one croaks, rather than giving the default
+    # (2026-0065's D19); ordered is once_per's alone (D20).
+    for my $stage (\&in_workers, \&in_workers_as_ready) {
+        like dies { $stage->(2, 'Work::same', windw => 4) },
+            qr( \A Expected\ no\ option\ windw\ at\ \Q${\ __FILE__ }\E )x,
+            'a misspelt option, at the caller\'s line';
+        like dies { $stage->(2, 'Work::same', $_ => 0) },
+            qr( \A Expected\ no\ option\ $_\  )x, "once_per's $_"
+            for qw(ordered hold join);
+        like dies { $stage->(2, 'Work::same', window => 'abc') },
+            qr( \A Expected\ window\ to\ be\ a\ whole\ number\  )x,
+            'a window that isn\'t a number';
+    }
+    like dies {
+        once_per(sub { $_ }, 2, 'Work::same', hold => 2.5)
+    },
+        qr( \A Expected\ hold\ to\ be\ a\ whole\ number\  )x,
+        'a hold that isn\'t a whole number';
+    like dies {
+        once_per(sub { $_ }, 2, 'Work::same', wait => 1)
+    },
+        qr( \A Expected\ no\ option\ wait\  )x, 'once_per\'s own checked too';
+    like dies { in_workers(2, 'Work::same', window => 1) },
+        qr( \A Expected\ a\ window\ at\ least\ the\ number\ of\ workers\  )x,
+        'a window too small';
+    ok lives {
+        once_per(sub { $_ }, 2, 'Work::same', ordered => 0, hold => 0)
+    },
+        'once_per\'s ordered, and a hold of 0';
+};
+
 subtest 'a module that won\'t load says why' => sub {
     like dies { in_workers(2, 'No::Such::module') },
         qr( \A Expected\ the\ function's\ module,\ No::Such,\ to\ load:\ Can't\ locate\ No/Such\.pm\ in\ \@INC )x,
@@ -173,6 +205,13 @@ subtest 'errors and stops in the block, in their turn' => sub {
     }, qr( bad\ 5 )x, 'the error';
     is [Ekorn::Pipeline->new(in_workers(3, 'Work::stop_at_four'))->(1 .. 50)],
         [1, 2, 3, 'last'], 'the stop';
+    # All four are sent before the flush, which takes 1, 2 and 3 as each
+    # is back, then meets 4's stop (2026-0065's D17).
+    is [Ekorn::Pipeline->new(in_workers(4, 'Work::staggered_stop'))->(1 .. 4)],
+        [1, 2, 3, 'stop'], 'a stop in the flush, with all the flush took';
+    is [Ekorn::Pipeline->new(in_workers(1, 'Work::hash_stop_at_two'))->(1 .. 4)
+        ],
+        [1], 'a stop that isn\'t an array, carrying nothing (D18)';
     ok all_reaped(), 'every worker reaped';
 };
 

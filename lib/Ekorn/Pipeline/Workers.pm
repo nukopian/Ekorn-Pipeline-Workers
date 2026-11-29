@@ -61,6 +61,23 @@ sub _check_n ($n) {
 }
 
 
+# The options each stage takes, so that one misspelt croaks, rather
+# than giving the default (2026-0065's D19).
+my %OPTIONS          = map { $_ => 1 } qw(init init_args done window);
+my %ONCE_PER_OPTIONS = (%OPTIONS, map { $_ => 1 } qw(join hold ordered));
+
+
+sub _check_options ($known, %options) {
+    my($unknown) = sort grep { !$known->{$_} } keys %options;
+    croak "Expected no option $unknown" if defined $unknown;
+    for my $count (qw(window hold)) {
+        croak "Expected $count to be a whole number"
+            if defined $options{$count} && $options{$count} !~ m( \A \d+ \z )x;
+    }
+    return;
+}
+
+
 sub _check_pool_args ($n, $block, $window, %options) {
     $block = _check_name('the function' => $block);
     croak 'Expected a window at least the number of workers' if $window < $n;
@@ -109,14 +126,21 @@ sub _check_name ($part, $given) {
 # back, in the order they finish, so one slow value holds up none of the
 # rest.
 sub in_workers_as_ready ($n, $block, %options) {
-    return in_workers($n, $block, %options, ordered => 0);
+    return _in_workers($n, $block, 0, %options);
 }
 
 
 sub in_workers ($n, $block, %options) {
+    return _in_workers($n, $block, 1, %options);
+}
+
+
+# Both: ordered, or as ready, which is the stage's to say, not an
+# option (2026-0065's D20).
+sub _in_workers ($n, $block, $ordered, %options) {
     _check_n($n);
-    my $window  = $options{window}  // 2 * $n;
-    my $ordered = $options{ordered} // 1;
+    _check_options(\%OPTIONS, %options);
+    my $window = $options{window} // 2 * $n;
     ($block, %options) = _check_pool_args($n, $block, $window, %options);
     return gather {
         my $pool = Ekorn::Pipeline::Workers::Pool->new($n, $block, %options);
@@ -141,13 +165,16 @@ sub in_workers ($n, $block, %options) {
             ? sub () { @pending && $pending[0]{state} eq 'done' ? $pending[0] : undef }
             : sub () { $finished[0] };
 
-        # Take the finished jobs that may go on: their results, and a
-        # stop's. An error stops the taking; it's thrown once nothing
-        # taken before it is left to pass on.
-        my $take = sub () {
-            my @results;
+        # Take the finished jobs that may go on, adding their results to
+        # @$results, which a flush's takes share; a stop carries all of
+        # them (2026-0065's D17). An error stops the taking; it's thrown
+        # once nothing this take took is left to pass on. In a flush,
+        # what earlier takes took is lost with it, as a flush can't pass
+        # values on and then die (Ekorn-Pipeline's 2026-0061).
+        my $take = sub ($results) {
+            my $before = @$results;
             while (my $job = $next_done->()) {
-                return @results if $job->{kind} eq 'err' && @results;
+                return if $job->{kind} eq 'err' && @$results > $before;
                 @pending  = grep { $_ != $job } @pending;
                 @finished = grep { $_ != $job } @finished;
                 delete $by_seq{$job->{seq}};
@@ -155,13 +182,13 @@ sub in_workers ($n, $block, %options) {
                 if ($job->{kind} eq 'stop') {
                     @pending = @finished = ();
                     Ekorn::Pipeline::Stop->throw(
-                        @results,
+                        @$results,
                         $job->{origin}->gives(@{ $job->{payload} }),
                     );
                 }
-                push @results, $job->{origin}->gives(@{ $job->{payload} });
+                push @$results, $job->{origin}->gives(@{ $job->{payload} });
             }
-            return @results;
+            return;
         };
 
         my $step = sub ($value) {
@@ -172,14 +199,15 @@ sub in_workers ($n, $block, %options) {
             $collect->(0);
             # Wait while the window's full and nothing may go on yet.
             $collect->(undef) while @pending >= $window && !$next_done->();
-            return $take->();
+            $take->(\my @results);
+            return @results;
         };
 
         my $flush = sub () {
             my @results;
             while (@pending) {
                 $collect->(undef) unless $next_done->();
-                push @results, $take->();
+                $take->(\@results);
             }
             return @results;
         };
@@ -202,12 +230,14 @@ sub in_workers ($n, $block, %options) {
 # the run.
 sub once_per ($key_of, $n, $block, %options) {
     _check_n($n);
+    _check_options(\%ONCE_PER_OPTIONS, %options);
     my $window  = $options{window}  // 2 * $n;                            # keys in flight at most
     my $hold    = $options{hold}    // 1000;                              # values waiting, before we wait
     my $ordered = $options{ordered} // 1;
     my $join    = $options{join}    // sub ($value, @found) { @found };
     croak 'Expected a code reference for the key' unless ref $key_of eq 'CODE';
     croak 'Expected a code reference to join'     unless ref $join eq 'CODE';
+    delete @options{qw(hold ordered join)};
     ($block, %options) = _check_pool_args($n, $block, $window, %options);
     return gather {
         my $pool = Ekorn::Pipeline::Workers::Pool->new($n, $block, %options);
@@ -223,12 +253,15 @@ sub once_per ($key_of, $n, $block, %options) {
             }
         };
 
-        # The waiting values whose keys are back, joined: ordered, from
-        # the oldest, stopping at the first still waiting; unordered, all
-        # of them. A key's error is thrown once nothing joined before it
-        # is left to pass on; its stop, with them.
-        my $take = sub () {
-            my(@results, @still);
+        # The waiting values whose keys are back, joined, added to
+        # @$results, as in_workers' take adds them: ordered, from the
+        # oldest, stopping at the first still waiting; unordered, all of
+        # them. A key's error is thrown once nothing this take joined is
+        # left to pass on; its stop, with all of @$results, its values
+        # as they were, not joined.
+        my $take = sub ($results) {
+            my $before = @$results;
+            my @still;
             while (my $wait = shift @waiting) {
                 my($value, $key, $origin) = @$wait;
                 my $found = $found{$key};
@@ -239,18 +272,18 @@ sub once_per ($key_of, $n, $block, %options) {
                 }
                 my($kind, $payload) = @$found;
                 if ($kind eq 'err') {
-                    if (@results) { unshift @waiting, $wait; last }
+                    if (@$results > $before) { unshift @waiting, $wait; last }
                     die $payload;    ## no critic (ErrorHandling::RequireCarping): the worker's error as it was
                 }
                 if ($kind eq 'stop') {
                     @waiting = @still = ();
-                    Ekorn::Pipeline::Stop->throw(@results, $origin->gives(@$payload));
+                    Ekorn::Pipeline::Stop->throw(@$results, $origin->gives(@$payload));
                 }
                 local $_ = $value;
-                push @results, $origin->gives($join->($value, @$payload));
+                push @$results, $origin->gives($join->($value, @$payload));
             }
             unshift @waiting, @still;
-            return @results;
+            return;
         };
 
         my $step = sub ($value) {
@@ -268,17 +301,18 @@ sub once_per ($key_of, $n, $block, %options) {
                 while %asked
                 && (keys %asked >= $window
                     || (@waiting >= $hold && !$found{$waiting[0][1]}));
-            return $take->();
+            $take->(\my @results);
+            return @results;
         };
 
         # Take as the keys come back, so the flush gives its values in
         # the order they could go on. An error after values taken here
         # is thrown at the next take, and they're lost with the run: a
-        # flush can't pass values on and then die.
+        # flush can't pass values on and then die. A stop carries them.
         my $flush = sub () {
             my @results;
             while (@waiting) {
-                push @results, $take->();
+                $take->(\@results);
                 $collect->(undef) if @waiting;
             }
             return @results;
@@ -365,7 +399,9 @@ name; never an anonymous sub, which a new perl can't reach, nor a sub
 of the program's own script, which a worker doesn't load. So are
 L</init> and L</done>. Each worker loads the module afresh, so it sees
 it as it is when loaded: what the program changed in it at run time,
-such as a package variable, isn't in the worker.
+such as a package variable, isn't in the worker. A worker is given the
+program's C<@INC>, without its hooks, the code references in it, and
+its environment, as it is when the workers start.
 
 Values and results cross by L<Storable>: plain data, and objects whose
 class the worker can load or make. What can't be frozen, such as code,
@@ -392,10 +428,16 @@ To keep them out of your namespace:
     in_workers($n, \&Module::function, %options)
 
 Runs the function for each value, in one of C<$n> workers, given the
-value, and what L</init> returned after it, and passes its results on
-in the order the values came. At most C<window> values, by default
-C<2 * $n>, are sent and not yet passed on. A function may give no
-results, or several, as a stage may.
+value, in C<$_> and as its argument, and what L</init> returned after
+it, and passes its results on in the order the values came. At most
+C<window> values, by default C<2 * $n>, are sent and not yet passed
+on. A function may give no results, or several, as a stage may.
+
+In the worker, the function sees where its value stands in the run, as
+a stage would: L<Ekorn::Pipeline/run_context>,
+L<Ekorn::Pipeline/ending>, and L<Ekorn::Pipeline::Context>'s
+C<result_number> and C<result_original>. A context or an original
+that can't be frozen is left behind, and it sees undef for both.
 
 =head2 in_workers_as_ready
 
@@ -414,20 +456,30 @@ Runs the function once for each distinct key, which C<$key>, a code
 reference called in the program with the value, gives; and passes each
 value on as C<join> makes it, from the value and its key's results, in
 the program. Without a C<join>, each value becomes its key's results. A
-key asked for while it's being looked up waits for that lookup. Only
-the key crosses to a worker, so a value never does. Its options are
-C<in_workers>' and:
+key asked for while it's being looked up waits for that lookup. Keys
+are compared as strings, and kept, with their results, for the run.
+Only the key crosses to a worker, so a value never does; the function
+is given it as its value, and sees where the first value to ask for
+it stands. Its options are C<in_workers>' and:
 
 =over
 
 =item join
 
-A code reference, given the value and its key's results.
+A code reference, called in the program, given the value, in C<$_>
+and as its first argument, and its key's results after it.
 
 =item hold
 
 How many values may wait behind keys not yet back before the stage
 waits, by default 1000.
+
+=item ordered
+
+    ordered => 0
+
+Each value passed on as soon as its key's results are back, rather
+than in the order the values came, which is the default.
 
 =back
 
@@ -464,9 +516,12 @@ ended without it.
 =item window
 
 How many values may be sent and not yet passed on, by default
-C<2 * $n>, and at least C<$n>.
+C<2 * $n>, and at least C<$n>; for C<once_per>, how many keys may be
+looked up at once.
 
 =back
+
+An option not listed for the stage croaks, as it's made.
 
 =head1 WHEN WORKERS START AND END
 
@@ -486,16 +541,32 @@ An error in the function is thrown in its turn, after the results
 before it, as it was: an object too, such as an exception class's, if
 Storable can freeze it, or its message if not, as when it holds a
 handle. Its class must be one the program loads, for its methods. A
-L<Ekorn::Pipeline::Stop> stops the run in its turn, with its values. A
-worker that exits without replying is an error naming the value it
-had. A stop after the stage ends the workers: an idle one runs
-L</done> and leaves, one still working is killed.
+L<Ekorn::Pipeline::Stop> stops the run in its turn, with its values,
+and with every result before it, the flush's included; it's thrown
+again in the program as an Ekorn::Pipeline::Stop, whatever its class,
+and its values aren't given to C<join>. A worker that exits without
+replying is an error naming the value it had. A stop after the stage
+ends the workers: an idle one runs L</done> and leaves, one still
+working is killed.
+
+An error met in the stage's flush, at the end of a run, loses the
+results the flush took before it, as a flush can't pass values on and
+then die.
 
 =head1 DIAGNOSTICS
 
 =over
 
 =item Expected a number of workers of 1 or more
+
+=item Expected no option %s
+
+The stage doesn't take that option: a misspelling, say, or C<ordered>,
+which only C<once_per> takes.
+
+=item Expected window to be a whole number
+
+=item Expected hold to be a whole number
 
 =item Expected a window at least the number of workers
 

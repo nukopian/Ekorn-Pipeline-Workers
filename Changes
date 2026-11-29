@@ -26,6 +26,14 @@ Unreleased
       2026-0065, D14 and D15).
     - A module that won't load says why, with Perl's reason, rather than
       that there's no function (Ekorn-Pipeline 2026-0064, D9).
+    - A stop from the function, met as the stage flushes at the end of
+      a run, carries every result before it; and a stop that isn't an
+      array carries nothing, as in Ekorn, rather than ending the worker
+      (Ekorn-Pipeline 2026-0065, D17 and D18).
+    - An option a stage doesn't take, and a window or hold that isn't a
+      whole number, croaks as the stage is made; once_per's ordered is
+      documented, and only once_per takes it (Ekorn-Pipeline 2026-0065,
+      D19 and D20).
     - A worker's token is in its environment, not its command line,
       which every user of the computer can read, and comes from
       /dev/urandom where there is one (Ekorn-Pipeline 2026-0065, D16).

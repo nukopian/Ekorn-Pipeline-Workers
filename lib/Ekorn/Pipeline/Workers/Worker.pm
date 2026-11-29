@@ -33,7 +33,9 @@ our $VERSION = 'v0.1.0';
 # result's number and original are set by hand, in the one variable of
 # Ekorn's that isn't lexical. A stop or an error is caught around the
 # block, before the inner run sees it, and sent back as it was, an
-# error object too, if it can be frozen (D13).
+# error object too, if it can be frozen (D13). A stop crosses as its
+# values, which the stage throws again as an Ekorn::Pipeline::Stop; one
+# that isn't an array carries none, as in Ekorn (D18).
 sub run () {
     my($port)  = @ARGV;
     my $token  = delete $ENV{token_variable()} // '';
@@ -71,7 +73,7 @@ sub run () {
         if (my $error = $@) {
             ($kind, $payload)
                 = ref $error && $error isa 'Ekorn::Pipeline::Stop'
-                ? (stop => [@{ $error }[1 .. $#$error]])
+                ? (stop => eval { [@{ $error }[1 .. $#$error]] } // [])
                 : (err => _crossing($error));
             return;
         }

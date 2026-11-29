@@ -149,6 +149,16 @@ subtest 'errors and stops in the block' => sub {
             ->(1 .. 50)
         ], [1, 2, 3, 'last'],
         'a stop: the values before it, then its own';
+    # Each key's lookup is sent before the flush, which joins 1, 2 and 3
+    # as each is back, then meets 4's stop (2026-0065's D17), whose
+    # values aren't joined.
+    is [
+        Ekorn::Pipeline->new(once_per(
+            sub { $_ }, 4, 'Work::staggered_stop', join => sub ($v, @r) { "@r!" },
+        ))->(1 .. 4)
+        ],
+        ['1!', '2!', '3!', 'stop'],
+        'a stop in the flush, with all the flush joined';
     ok all_reaped(), 'every worker reaped';
 };
 

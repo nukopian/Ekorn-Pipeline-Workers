@@ -147,6 +147,21 @@ sub slow_or_quick ($key) { sleep($key eq 'slow' ? 0.3 : 0); return $key }
 
 sub hundredfold ($x) { return $x * 100 }
 
+# Value 4 stops at once; 1 to 3 finish 0.2 s apart, so a flush takes
+# them one at a time, before the stop's turn comes.
+sub staggered_stop ($x) {
+    Stop('stop') if $x == 4;
+    sleep 0.2 * $x - 0.1;
+    return $x;
+}
+
+
+# A stop that isn't an array, which carries nothing.
+sub hash_stop_at_two ($x) {
+    die bless {}, 'Ekorn::Pipeline::Stop' if $x == 2;    ## no critic (ErrorHandling::RequireCarping): a stop, as Ekorn takes one
+    return $x;
+}
+
 
 # A lookup that runs a once_per of its own: the stage nested in itself.
 sub nested_once_per ($k) {
