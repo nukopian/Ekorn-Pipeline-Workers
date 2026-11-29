@@ -47,6 +47,7 @@ Which one fits depends on what each value's work waits for:
 - [Is this the guide you need?](#is-this-the-guide-you-need)
 - [Before you start: workers, modules and copies](#before-you-start-workers-modules-and-copies)
 - [1. First steps](#1-first-steps)
+- [2. Setting each worker up](#2-setting-each-worker-up)
 
 ## Before you start: workers, modules and copies
 
@@ -222,7 +223,7 @@ only what it loads and what it's sent.
 - The work is a function in a module, which a worker can load, never a
   block of code inside your program.
 - A setting a function needs is sent to it, as
-  chapter 2 shows, not set in the program.
+  [chapter 2](#2-setting-each-worker-up) shows, not set in the program.
 - Anything the work needs open, such as a database connection, is
   opened by the worker itself, as chapter 2 shows too.
 
@@ -981,5 +982,437 @@ The fix is to move it into a module, as `My::Slow`.
 
 **Where next**
 
-Chapter 2 sets each worker up before its
+[Chapter 2](#2-setting-each-worker-up) sets each worker up before its
 first value.
+
+## 2. Setting each worker up
+
+Some work needs something ready before the first value: a table loaded,
+a connection opened, a setting read. Doing that for every value wastes
+time, and doing it in your program doesn't reach the workers. These
+recipes do it once in each worker, as it starts, and tidy up as it
+leaves.
+
+- [Set each worker up once, with `init`](#set-each-worker-up-once-with-init)
+- [Give `init` what it needs, with `init_args`](#give-init-what-it-needs-with-init_args)
+- [Tidy up as each worker leaves, with `done`](#tidy-up-as-each-worker-leaves-with-done)
+- [Keep something in a worker from one value to the next](#keep-something-in-a-worker-from-one-value-to-the-next)
+
+### Set each worker up once, with `init`
+
+**The problem**
+
+Before it can look anything up, your function needs a table, which
+takes a second to load. Loading it for every name would take a second
+a name. You'd like each worker to load it once.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers:
+
+```sh
+cpanm Ekorn::Pipeline::Workers
+```
+
+**The program**
+
+Save this module as `lib/My/Years.pm`:
+
+<!-- file: lib/My/Years.pm -->
+```perl
+package My::Years;
+use v5.36;
+
+# Load the table: run once in each worker, as it starts. The sleep
+# stands in for reading a large file, say. What it returns is given
+# to look_up, after each name.
+sub load_table () {
+    sleep 1;
+    return {Abba => 1972, Blur => 1988, Cream => 1966, Doves => 1998};
+}
+
+# Look a name up in the table this worker loaded.
+sub look_up ($name, $table) {
+    return "$$ found $name, formed $table->{$name}";
+}
+
+1;
+```
+
+Then save this program as `init.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Time::HiRes qw(time);
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(2, 'My::Years::look_up',
+        init => 'My::Years::load_table',
+    ),
+);
+
+my $started = time;
+say for $pipeline->(qw(Abba Blur Cream Doves));
+# ... found Abba, formed 1972
+# ... found Blur, formed 1988
+# ... found Cream, formed 1966
+# ... found Doves, formed 1998
+printf "took %.0f s\n", time - $started;    # took 1 s
+```
+
+**How it works**
+
+`init => 'My::Years::load_table'` names a function each worker runs
+once, as it starts, before it's sent a value. It's named as the main
+function is: with its module, as a string, or as a code reference to a
+function in a module.
+
+Whatever `init` returns is passed to the main function after each
+value. So each worker calls `look_up('Abba', $table)`, with the table
+it loaded itself.
+
+Both workers load their tables at the same time, as they start, so
+the run pays one second for loading, not one a name. The stage waits
+until every worker's `init` is done before it sends the first name.
+
+**What can go wrong**
+
+If `init` dies, there's nothing to run the work with, so the whole run
+fails before any value is sent, with `init`'s message. To see it, save
+this as `lib/My/Years.pm`, in place of the module above:
+
+<!-- file: lib/My/Years.pm -->
+```perl
+package My::Years;
+use v5.36;
+
+# A mistake: an init that fails.
+sub no_table () {
+    die "no table today\n";
+}
+
+sub look_up ($name, $table) {
+    return "$$ found $name, formed $table->{$name}";
+}
+
+1;
+```
+
+Then run this:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(2, 'My::Years::look_up',
+        init => 'My::Years::no_table',
+    ),
+);
+eval { $pipeline->(qw(Abba Blur)) };
+print $@;
+# Pipeline stage #1 failed at ...
+#     in_workers' worker couldn't be set up: no table today at ...
+```
+
+The fix is in `init`: make it succeed, or die with a message saying
+what to do, as a reader will see only that.
+
+**Where next**
+
+[Give `init` what it needs, with `init_args`](#give-init-what-it-needs-with-init_args).
+
+### Give `init` what it needs, with `init_args`
+
+**The problem**
+
+The table is in a file, and your program knows where. You'd like each
+worker to load the file your program names.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Years.pm`:
+
+<!-- file: lib/My/Years.pm -->
+```perl
+package My::Years;
+use v5.36;
+
+# Load the table from the file the program names: a name and a year to
+# a line, with a tab between.
+sub load_file ($path) {
+    open my $in, '<', $path or die "Can't read $path: $!\n";
+    my %year = map { chomp; split m( \t )x } <$in>;
+    close $in;
+    return \%year;
+}
+
+sub look_up ($name, $table) {
+    return "$$ found $name, formed $table->{$name}";
+}
+
+1;
+```
+
+Then save this program as `init-args.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use File::Temp qw(tempdir);
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+# A file to try it with. Use your own.
+my $path = tempdir(CLEANUP => 1) . '/years.txt';
+open my $out, '>', $path or die "Can't write $path: $!";
+print {$out} "Abba\t1972\nBlur\t1988\nCream\t1966\n";
+close $out;
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(2, 'My::Years::look_up',
+        init      => 'My::Years::load_file',
+        init_args => [$path],
+    ),
+);
+
+say for $pipeline->(qw(Abba Blur Cream));
+# ... found Abba, formed 1972
+# ... found Blur, formed 1988
+# ... found Cream, formed 1966
+```
+
+**How it works**
+
+`init_args => [$path]` is a list of what to give `init`, in an array
+reference. Each worker is sent a copy, and calls
+`load_file($path)` with it, as it starts.
+
+A worker can't read your program's variables, as
+[the primer](#a-worker-is-a-new-perl-not-a-copy-of-yours) showed, so
+`init_args` is how a setting gets from your program to the workers: a
+file's path, a database's name, a user name and password.
+
+**What can go wrong**
+
+What `init_args` holds is copied to each worker, so it must be plain
+data, as a value must. Give it the open file in place of its path, and
+the run fails before any worker is set up:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+# A mistake: an open file, which can't be copied to a worker.
+open my $in, '<', $0 or die "Can't read $0: $!";
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(2, 'My::Years::look_up',
+        init      => 'My::Years::load_file',
+        init_args => [$in],
+    ),
+);
+eval { $pipeline->(qw(Abba Blur)) };
+print $@;
+# Pipeline stage #1 failed at ...
+#     in_workers can't send its init_args to a worker: Can't store GLOB items at ...
+```
+
+The fix is to send the path, and let each worker open the file itself.
+The same goes for a database handle: send what to connect with, and let
+each worker connect, as chapter 3
+does.
+
+**Where next**
+
+[Tidy up as each worker leaves, with `done`](#tidy-up-as-each-worker-leaves-with-done).
+
+### Tidy up as each worker leaves, with `done`
+
+**The problem**
+
+Each worker opens something in `init`, such as a log or a connection,
+and you'd like it closed properly as the worker leaves.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Logged.pm`:
+
+<!-- file: lib/My/Logged.pm -->
+```perl
+package My::Logged;
+use v5.36;
+
+# Open a log of this worker's own, in the folder the program names.
+sub open_log ($folder) {
+    open my $log, '>', "$folder/$$.log" or die "Can't write the log: $!\n";
+    return $log;
+}
+
+# Note each name in the log, and pass it on.
+sub look_up ($name, $log) {
+    say {$log} "looked up $name";
+    return "$$ found $name";
+}
+
+# Say goodbye, and close the log, as the worker leaves.
+sub close_log ($log) {
+    say {$log} 'goodbye';
+    close $log or die "Can't close the log: $!\n";
+    return;
+}
+
+1;
+```
+
+Then save this program as `done.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use File::Temp qw(tempdir);
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+my $folder = tempdir(CLEANUP => 1);
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(2, 'My::Logged::look_up',
+        init      => 'My::Logged::open_log',
+        init_args => [$folder],
+        done      => 'My::Logged::close_log',
+    ),
+);
+my @found = $pipeline->(qw(Abba Blur Cream Doves));
+
+# Read every worker's log, once the run is over.
+my @logs = glob "$folder/*.log";
+say scalar(@logs), ' logs';    # 2 logs
+for my $path (@logs) {
+    open my $in, '<', $path or die "Can't read $path: $!";
+    my @lines = <$in>;
+    close $in;
+    say 'a log ending ', $lines[-1] =~ s( \n \z )()xr;
+}
+# a log ending goodbye
+# a log ending goodbye
+```
+
+**How it works**
+
+`init` gives back the open log, which each worker keeps. It's never
+sent anywhere: it stays in the worker that opened it, so it needn't be
+something that can be copied.
+
+`look_up` is given the log after each name, and writes to it.
+
+`done => 'My::Logged::close_log'` names a function each worker runs as
+it leaves, once the run is over, given what `init` returned. Here it
+writes "goodbye" and closes the log, so both logs end with it.
+
+**What can go wrong**
+
+`done` runs when a worker leaves normally: the run is over, or a stage
+after this one stopped it, as `take` does, while the worker had nothing
+to do. A worker still busy when the run stops is ended at once, without
+its `done`, so as not to keep you waiting for work no one needs. Write
+`done` for tidying, never for work that must happen, such as saving
+results: those belong in the stages after, in your program.
+
+**Where next**
+
+[Keep something in a worker from one value to the next](#keep-something-in-a-worker-from-one-value-to-the-next).
+
+### Keep something in a worker from one value to the next
+
+**The problem**
+
+You'd like your function to remember something between the values a
+worker is given, such as how many it has done.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Counted.pm`:
+
+<!-- file: lib/My/Counted.pm -->
+```perl
+package My::Counted;
+use v5.36;
+
+# A count of this worker's own, starting at nothing.
+sub start_count () {
+    return {done => 0};
+}
+
+sub look_up ($name, $count) {
+    $count->{done}++;
+    return "$$ found $name, its number $count->{done}";
+}
+
+1;
+```
+
+Then save this program as `count.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(1, 'My::Counted::look_up',
+        init => 'My::Counted::start_count',
+    ),
+);
+
+say for $pipeline->(qw(Abba Blur Cream));
+# ... found Abba, its number 1
+# ... found Blur, its number 2
+# ... found Cream, its number 3
+```
+
+**How it works**
+
+`init` runs once, so the hash it returns is made once, and the worker
+passes that same hash to `look_up` with every name. A change `look_up`
+makes to it is still there for the next name.
+
+There's one worker here, so it counts every name. With several, each
+has a hash of its own, and counts only the names it was sent.
+
+**What can go wrong**
+
+What a worker keeps is its own. Your program can't see it, other
+workers can't, and it's gone when the worker leaves at the end of the
+run. For a total across workers, return what you need with each result,
+and add them up in a stage after, in your program.
+
+**Where next**
+
+Chapter 3 connects each worker to a database.
