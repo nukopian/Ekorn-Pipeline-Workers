@@ -30,8 +30,11 @@ use Ekorn::Pipeline::Stop          ();
 use Ekorn::Pipeline::Workers::Pool ();
 use Ekorn::Pipeline::Workers::Wire qw(resolve);
 
-our $VERSION   = 'v0.1.0';
-our @EXPORT_OK = qw(in_workers in_workers_as_ready once_per);
+our $VERSION = 'v0.1.0';
+
+# Its whole purpose is its three stages, so all three are exported by
+# default, as Futures' are (Ekorn-Pipeline's 2026-0064, D12).
+our @EXPORT = qw(in_workers in_workers_as_ready once_per);    ## no critic (Modules::ProhibitAutomaticExportation)
 
 # Croak at the line that called Ekorn::Pipeline.
 our @CARP_NOT
@@ -370,7 +373,14 @@ the original of the value that result was made from.
 
 =head1 FUNCTIONS
 
-Nothing is exported by default.
+All three are exported by default. To name what you import, as the
+how-to does:
+
+    use Ekorn::Pipeline::Workers qw(in_workers);
+
+To keep them out of your namespace:
+
+    use Ekorn::Pipeline::Workers ();
 
 =head2 in_workers
 

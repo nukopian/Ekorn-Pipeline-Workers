@@ -9,6 +9,8 @@ Unreleased
       fresh perl on a socket of its own, on Unix and Windows alike;
       results in the order the values came, or as they're back, each
       saying where it came from (Ekorn-Pipeline 2026-0065).
+    - All three stages are exported by default, as Futures' are; an
+      empty import list keeps them out (Ekorn-Pipeline 2026-0064, D12).
     - init, init_args and done: each worker set up once, as it starts,
       and torn down as it leaves (Ekorn-Pipeline 2026-0065, D2).
     - The function a worker runs, and init and done, may be given as a
