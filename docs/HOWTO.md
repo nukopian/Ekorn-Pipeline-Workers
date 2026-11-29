@@ -4732,6 +4732,13 @@ sub timed ($stage) {
     return time - $started;
 }
 
+
+# The fastest of three runs, as a busy computer can slow any one.
+sub fastest ($stage) {
+    my($best) = sort { $a <=> $b } map { timed($stage) } 1 .. 3;
+    return $best;
+}
+
 my %waiting = (
     'an ordinary stage' => timed(\&My::Work::wait_a_second),
     'Futures'           => timed(in_futures(4, \&wait_a_second)),
@@ -4744,10 +4751,10 @@ for my $way ('an ordinary stage', 'Futures', 'Workers') {
 # waiting, Futures: 1 s
 # waiting, Workers: 1 s
 
-my $alone = timed(\&My::Work::compute);
+my $alone = fastest(\&My::Work::compute);
 my %faster = (
-    'Futures' => timed(in_futures(4, \&compute)) < 0.8 * $alone,
-    'Workers' => timed(in_workers(2, 'My::Work::compute')) < 0.8 * $alone,
+    'Futures' => fastest(in_futures(4, \&compute)) < 0.8 * $alone,
+    'Workers' => fastest(in_workers(2, 'My::Work::compute')) < 0.8 * $alone,
 );
 for my $way ('Futures', 'Workers') {
     say "computing, $way faster than an ordinary stage: ", ($faster{$way} ? 'yes' : 'no');
@@ -4762,7 +4769,10 @@ The same four values go through each way, twice: once with work that
 waits, once with work that computes.
 
 The times are in whole seconds, rounded down, as `%d` gives them, so
-that a fraction for starting workers doesn't show as a second.
+that a fraction for starting workers doesn't show as a second. Each
+way's computing is timed as the fastest of three runs, as a busy
+computer can slow any one of them, and a way counts as faster when
+it takes under 0.8 of an ordinary stage's time.
 
 **Waiting:** an ordinary stage waits for each in turn, four seconds.
 Futures start all four timers in one process, and wait on them
