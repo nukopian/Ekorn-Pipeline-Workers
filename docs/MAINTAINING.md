@@ -37,8 +37,35 @@ distribution's name in place of Ekorn-Pipeline's. What differs:
   cost. Run it before and after a change to the pool.
 - **DBIx-Squirrel's checks** run in CI from its commit; when its session
   sends a newer one, the workflow's `ref` changes.
-- **There are no generated manuals.** `xt/` has the POD's spelling, as
-  Minilla's release test checks it.
+- **The how-to is a manual,** as Ekorn's are: edit `docs/HOWTO.md`,
+  never the POD, then make
+  `lib/Ekorn/Pipeline/Workers/Manual/HowTo.pod` from it, and run `xt/`,
+  which runs each recipe alone, as it stands (2026-0064's D7), with the
+  modules it saves beside it (2026-0065's D10), checks the manual is
+  current, and the POD's spelling, as Minilla's release test checks it:
+
+  ```sh
+  perlbrew exec --with perl-5.36.3@ekorn-pipeline-workers scripts/manuals
+  perlbrew exec --with perl-5.36.3@ekorn-pipeline-workers prove -l xt
+  ```
+
+  `scripts/manuals`, `xt/manuals.t` and `xt/lib/Examples.pm` are
+  Ekorn's, copied; a change to them that suits Ekorn's copies goes to
+  those too, and to Futures'. A PDF of the how-to, for reading, is
+  `scripts/readme-pdf.sh docs/HOWTO.md`.
+- **The recipes need Ekorn::Pipeline::Futures,** which isn't on CPAN
+  until its first release, so `cpanfile` doesn't name it yet, and CI
+  installs it from its git `develop` (2026-0065's D11). Into a library,
+  from its working copy beside this one, leaving no `blib/` there, as
+  its `scripts/coverage` refuses to run with one:
+
+  ```sh
+  perlbrew exec --with perl-5.36.3@ekorn-pipeline-workers cpanm -n ../Ekorn-Pipeline-Futures
+  rm -rf ../Ekorn-Pipeline-Futures/blib ../Ekorn-Pipeline-Futures/Build ../Ekorn-Pipeline-Futures/_build_params
+  ```
+
+  Once it's on CPAN, `cpanfile` requires it on develop, and CI's step
+  goes.
 - **Installed in other libraries:** Iain had the distribution installed
   in the `ekorn-pipeline` and `dbix-squirrel-2` libraries, from this
   working copy, before its first release. Until then, install it there

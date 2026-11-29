@@ -2,7 +2,8 @@ Revision history for Ekorn-Pipeline-Workers
 
 Unreleased
 
-    Stages that run each value in a worker process.
+    Stages that run each value in a worker process, with a user guide
+    of tested recipes.
 
     - in_workers, in_workers_as_ready and once_per: a named function for
       each value, or each distinct key, in a pool of workers, each a
@@ -25,3 +26,7 @@ Unreleased
       2026-0065, D14 and D15).
     - A module that won't load says why, with Perl's reason, rather than
       that there's no function (Ekorn-Pipeline 2026-0064, D9).
+    - A user guide, Ekorn::Pipeline::Workers::Manual::HowTo: recipes,
+      each a whole program and the module it uses, tested as they stand
+      on Linux, macOS and Windows (Ekorn-Pipeline 2026-0064, D7, and
+      2026-0065, D10).

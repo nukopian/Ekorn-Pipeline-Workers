@@ -20,6 +20,15 @@ on test => sub {
 };
 
 on develop => sub {
+    # What the how-to's recipes use, so that xt/howto.t fails without
+    # it, rather than skipping (Ekorn-Pipeline's 2026-0064, D7). They
+    # use Ekorn::Pipeline::Futures too, which CI installs from git until
+    # it's on CPAN (its 2026-0065, D11).
+    requires 'DBIx::Squirrel';
+    requires 'DBD::SQLite';
+    requires 'Future::AsyncAwait';
+    requires 'IO::Async';
+
     requires 'Devel::Cover';
     # The version that writes META.json, which Minilla names in it, so
     # that it doesn't change with the library that built it.
