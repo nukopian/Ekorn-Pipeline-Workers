@@ -56,6 +56,7 @@ Which one fits depends on what each value's work waits for:
 - [8. Work for the CPU](#8-work-for-the-cpu)
 - [9. Building on it](#9-building-on-it)
 - [10. Whole problems, start to finish](#10-whole-problems-start-to-finish)
+- [11. Limits, and every message explained](#11-limits-and-every-message-explained)
 
 ## Before you start: workers, modules and copies
 
@@ -5050,4 +5051,233 @@ succeeds.
 
 **Where next**
 
-Chapter 11 has the stages' limits, and every message they give.
+[Chapter 11](#11-limits-and-every-message-explained) has the stages'
+limits, and every message they give.
+
+## 11. Limits, and every message explained
+
+Every limit of these stages comes from one fact: a worker is a new
+perl, which knows only what it loads and what it's sent. The earlier
+chapters show each where it bites:
+
+- **The work is a named function in a module,** never a block in your
+  program: [A worker is a new perl, not a copy of yours](#a-worker-is-a-new-perl-not-a-copy-of-yours).
+- **What crosses is a copy, made by Storable,** so it must be plain
+  data, never code, an open file or a connection:
+  [What a worker is given is a copy](#what-a-worker-is-given-is-a-copy).
+- **A worker sets itself up,** connecting for itself, in `init`:
+  [Run slow queries side by side, each worker connecting for itself](#run-slow-queries-side-by-side-each-worker-connecting-for-itself).
+- **Every run starts its workers,** which costs milliseconds, so the
+  work must be worth it: [chapter 7](#7-what-starting-workers-costs).
+- **Work gains only from the cores, or connections, there are:**
+  [Crunch numbers on several cores](#crunch-numbers-on-several-cores).
+
+They're the same on Windows, Linux and macOS: only starting is slower
+on Windows.
+
+- [Run workers inside a worker, knowing what it costs](#run-workers-inside-a-worker-knowing-what-it-costs)
+- [Every message the stages give](#every-message-the-stages-give)
+
+### Run workers inside a worker, knowing what it costs
+
+**The problem**
+
+Your function, in a worker, has work of its own that could be split
+again. You'd like to know whether a worker can use the stages itself.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers:
+
+```sh
+cpanm Ekorn::Pipeline::Workers
+```
+
+**The program**
+
+Save this module as `lib/My/Albums.pm`:
+
+<!-- file: lib/My/Albums.pm -->
+```perl
+package My::Albums;
+use v5.36;
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+my %tracks = (Parklife => ['Girls & Boys', 'Parklife'], Arrival => ['Dancing Queen', 'Money, Money, Money']);
+
+# Count one track's letters: the inner work.
+sub letters_in ($title) {
+    return scalar(() = $title =~ m( [[:alpha:]] )xg);
+}
+
+# Count an album's letters, by counting each track's in workers of this
+# worker's own.
+sub letters_on ($album) {
+    my @counts = Ekorn::Pipeline->new(
+        in_workers(2, 'My::Albums::letters_in'),
+    )->(@{ $tracks{$album} });
+    my $total = 0;
+    $total += $_ for @counts;
+    return "$album: $total letters";
+}
+
+1;
+```
+
+Then save this program as `nested.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(2, 'My::Albums::letters_on'),
+);
+
+say for $pipeline->(qw(Parklife Arrival));
+# Parklife: 17 letters
+# Arrival: 27 letters
+```
+
+**How it works**
+
+A worker is a perl like any other, so it can run a pipeline with a
+workers' stage of its own. Each album's worker starts two workers for
+its tracks, as its value arrives, and ends them before it gives its
+answer. The program never sees the inner workers.
+
+The inner workers find `My::Albums` as the outer ones did: each worker
+is given the program's places to look for modules, and passes them on.
+
+**What can go wrong**
+
+It works, but it multiplies. Two workers, each starting two, is six
+workers for two albums, and each inner run pays the start again, for
+every album. Splitting the work once, in your program, is nearly
+always better: here, sending every track to one set of workers, and
+adding up each album's letters after.
+
+**Where next**
+
+[Every message the stages give](#every-message-the-stages-give).
+
+### Every message the stages give
+
+**The problem**
+
+A stage stopped your program with a message, and you'd like to know
+what it means, and what to do about it.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Slow.pm`:
+
+<!-- file: lib/My/Slow.pm -->
+```perl
+package My::Slow;
+use v5.36;
+
+sub look_up ($name) {
+    return "found $name";
+}
+
+1;
+```
+
+Then save this program as `messages.pl`, beside `lib`. Each mistake is
+one the stages refuse as they're made:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline::Workers qw(in_workers once_per);
+
+sub in_the_program ($name) { return $name }
+
+for my $mistake (
+    sub { in_workers(0, 'My::Slow::look_up') },
+    sub { in_workers(2, 'My::Slow::look_up', window => 1) },
+    sub { in_workers(2, sub ($name) {$name}) },
+    sub { in_workers(2, \&in_the_program) },
+    sub { in_workers(2, 'look_up') },
+    sub { in_workers(2, 'My::Slow::look_it_up') },
+    sub { in_workers(2, 'My::Quick::look_up') },
+    sub { in_workers(2, 'My::Slow::look_up', init_args => 'dbi:SQLite:dbname=music.db') },
+    sub { once_per('artist', 2, 'My::Slow::look_up') },
+    sub { once_per(sub ($track) { $track->{artist} }, 2, 'My::Slow::look_up', join => 'merge') },
+) {
+    eval { $mistake->() };
+    print $@ =~ s( :\ a\ worker\ is\ a\ new\ perl.* )( ...\n)xsr =~ s( \ in\ \@INC\ .* )( ...\n)xsr;
+}
+# Expected a number of workers of 1 or more at ... line ...
+# Expected a window at least the number of workers at ... line ...
+# Expected the function to be a named sub in a module, not an anonymous one ...
+# Expected the function to be a sub in a module, not the program's main::in_the_program ...
+# Expected the function to be given by name, as 'Module::function', or as a code reference to one ...
+# Expected the function to exist, but there's no My::Slow::look_it_up at ... line ...
+# Expected the function's module, My::Quick, to load: Can't locate My/Quick.pm ...
+# Expected init_args to be an array reference at ... line ...
+# Expected a code reference for the key at ... line ...
+# Expected a code reference to join at ... line ...
+```
+
+**How it works**
+
+Each of these is refused as the stage is made, before any worker
+starts, so the message names the line that made it. The two
+substitutions shorten the longest messages for the guide: the first
+cuts the reason after "a worker is a new perl", the second the list of
+places perl looked for a module.
+
+Every message, what it means, and what to do:
+
+| Message | What to do |
+|---|---|
+| Expected a number of workers of 1 or more | Give a whole number, 1 or more: [Choose how many workers](#choose-how-many-workers). |
+| Expected a window at least the number of workers | `window` can't be less than the number of workers, or some would never be sent a value. |
+| Expected %s to be a named sub in a module, not an anonymous one: a worker is a new perl, which it can't reach | Move the code into a function in a module: [A worker is a new perl, not a copy of yours](#a-worker-is-a-new-perl-not-a-copy-of-yours). |
+| Expected %s to be a sub in a module, not the program's %s: a worker is a new perl, which loads modules, not the program | Move the function from your program into a module: [Name the function with a code reference](#name-the-function-with-a-code-reference). |
+| Expected %s to be given by name, as 'Module::function', or as a code reference to one: a worker is a new perl, which a closure in this one can't reach | Name the function with its module, `'My::Slow::look_up'`, not alone. |
+| Expected %s to exist, but there's no %s | The module loaded, but has no function of that name: check its spelling. |
+| Expected %s's module, %s, to load: %s | Perl couldn't load the module, for the reason given: [Run three slow jobs at once](#run-three-slow-jobs-at-once) shows the usual one, a missing `use lib`. |
+| Expected init_args to be an array reference | Put `init`'s arguments in `[...]`: [Give `init` what it needs](#give-init-what-it-needs-with-init_args). |
+| Expected a code reference for the key | `once_per`'s first argument is code giving each value's key, run in your program. |
+| Expected a code reference to join | `join` is code, run in your program, given the value and its key's answer. |
+| Expected a key for each value, not undef | A value gave no key: [Look each artist up once](#look-each-artist-up-once-for-all-their-tracks). |
+| in_workers can't send value #%s to a worker: %s | The value can't be copied: [What a worker is given is a copy](#what-a-worker-is-given-is-a-copy). |
+| in_workers can't send back the results of value #%s: %s | What the function returned can't be copied: [Give several results, or none](#give-several-results-or-none). |
+| in_workers can't send its init_args to a worker: %s | `init_args` holds what can't be copied, such as a handle: [Run slow queries side by side](#run-slow-queries-side-by-side-each-worker-connecting-for-itself). |
+| in_workers' worker couldn't be set up: %s | `init` died, with its message: [Set each worker up once](#set-each-worker-up-once-with-init). |
+| in_workers' worker %s exited, status %s, with value #%s | A worker ended without answering: [Know when a worker dies](#know-when-a-worker-dies). |
+| in_workers' workers didn't start within 30s | The workers didn't start, or didn't connect back: a computer far too busy, or something stopping new processes. |
+| in_workers can't listen for its workers: %s | It couldn't open a socket on 127.0.0.1 for the workers to connect to, as security software might forbid. |
+| in_workers couldn't start a worker: %s | The system wouldn't start another process, as when too many are running. |
+| in_workers lost worker %s: %s | A worker's connection broke while a value was being sent. |
+
+The last four are the system failing, not your program, so no recipe
+can make them; each says what the system said.
+
+**What can go wrong**
+
+The first ten come as the stage is made, so they name the line that
+made it. The rest come from a run, so they follow "Pipeline stage #1
+failed at ...", which names the line that ran the pipeline,
+and `%s` is filled in with the value's number, counted from 1, the
+worker's process number, or what Storable or the system said.
+
+Messages from your own function, or a library it calls, are passed on
+as they were. The module's own documentation, Ekorn::Pipeline::Workers,
+has these messages under DIAGNOSTICS.
+
+**Where next**
+
+Chapter 12 answers the questions people ask first.
