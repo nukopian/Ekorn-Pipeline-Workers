@@ -82,7 +82,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: nukopian/DBIx-Squirrel
-          ref: 8b45181caff9c60c90a6e26f142547c7ab94d56d
+          ref: 77703dc56351e1cc663fcf358d2e8c254a68e9ba
           path: dbix-squirrel
       - uses: shogo82148/actions-setup-perl@eebc5c886de14ebbfcd2493d49a12007d2c30477 # v1.44.5
         with:
