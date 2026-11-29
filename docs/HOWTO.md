@@ -54,6 +54,7 @@ Which one fits depends on what each value's work waits for:
 - [6. When things go wrong](#6-when-things-go-wrong)
 - [7. What starting workers costs](#7-what-starting-workers-costs)
 - [8. Work for the CPU](#8-work-for-the-cpu)
+- [9. Building on it](#9-building-on-it)
 
 ## Before you start: workers, modules and copies
 
@@ -4066,5 +4067,534 @@ milliseconds, and no bigger.
 
 **Where next**
 
-Chapter 9 builds on the stages: functions that take them, and
-pipelines with names.
+[Chapter 9](#9-building-on-it) builds on the stages: functions that
+take them, and pipelines with names.
+
+## 9. Building on it
+
+Ekorn's idea is that a function can let its caller finish the job: it
+takes stages from its caller, and runs what it hands out through them.
+The workers' stages are stages like any other, so they fit inside such
+functions, named pipelines and pipelines used as stages, unchanged.
+
+- [Write a function that works in workers, and let its caller finish the job](#write-a-function-that-works-in-workers-and-let-its-caller-finish-the-job)
+- [Return an iterator, so the caller can stop the work](#return-an-iterator-so-the-caller-can-stop-the-work)
+- [Make a stage for others to use](#make-a-stage-for-others-to-use)
+- [Give a pipeline a name, and use it by name](#give-a-pipeline-a-name-and-use-it-by-name)
+- [Use a pipeline as a stage](#use-a-pipeline-as-a-stage)
+- [Feed values in as they arrive](#feed-values-in-as-they-arrive)
+
+### Write a function that works in workers, and let its caller finish the job
+
+**The problem**
+
+You're writing a function that looks names up in workers. One caller
+wants only some of the answers, another wants a count. You'd rather not
+write a function for each.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers:
+
+```sh
+cpanm Ekorn::Pipeline::Workers
+```
+
+**The program**
+
+Save this module as `lib/My/Years.pm`:
+
+<!-- file: lib/My/Years.pm -->
+```perl
+package My::Years;
+use v5.36;
+use Time::HiRes qw(sleep);
+
+my %formed = (Abba => 1972, Blur => 1988, Cream => 1966, Doves => 1998);
+
+sub formed ($name) {
+    sleep 0.2;
+    return {name => $name, formed => $formed{$name}};
+}
+
+1;
+```
+
+Then save this program as `caller.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+use Ekorn::Pipeline::Tooling qw(count_items take_if);
+
+# Look the names up, in four workers, and run each answer through the
+# caller's stages.
+sub look_up ($names, @stages) {
+    return Ekorn::Pipeline->new(
+        in_workers(4, 'My::Years::formed'),
+        @stages,
+    )->(@$names);
+}
+
+my @names = qw(Abba Blur Cream Doves);
+
+say for look_up(
+    \@names,
+    take_if { $_->{formed} < 1980 },
+    sub ($band) { "$band->{name}, $band->{formed}" },
+);
+# Abba, 1972
+# Cream, 1966
+
+say scalar look_up(
+    \@names,
+    count_items,
+);
+# 4
+```
+
+**How it works**
+
+`look_up` takes a list of names, and any stages after it. It builds a
+pipeline of the workers' stage, then the caller's, and runs it.
+
+The first caller keeps the bands formed before 1980, with `take_if`,
+and formats each. The second only counts them, with `count_items`, a
+sink, which gives one number. `look_up` didn't change for either: it
+does its part, the look-ups in workers, and leaves the rest to them.
+
+The caller's stages run in the program, so they can be blocks. Only
+`My::Years::formed` runs in the workers.
+
+**What can go wrong**
+
+A caller can't move its own stages into the workers through such a
+function, as they're code in the program. That's as it should be: the
+function decides what's worth a worker, and the caller decides what to
+do with the answers.
+
+**Where next**
+
+[Return an iterator, so the caller can stop the work](#return-an-iterator-so-the-caller-can-stop-the-work).
+
+### Return an iterator, so the caller can stop the work
+
+**The problem**
+
+Your function may be given a great many names, and a caller may want
+only the first few answers. You'd like the work to stop when the caller
+stops, not run through every name first.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Slow.pm`:
+
+<!-- file: lib/My/Slow.pm -->
+```perl
+package My::Slow;
+use v5.36;
+use Time::HiRes qw(sleep);
+
+sub look_up ($n) {
+    sleep 0.2;
+    return "found $n";
+}
+
+1;
+```
+
+Then save this program as `iterator.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Time::HiRes qw(time);
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+use Ekorn::Pipeline::Tooling qw(from_array take);
+
+# An iterator of the answers, looked up three at a time, as they're
+# wanted.
+sub answers ($values, @stages) {
+    return Ekorn::Pipeline->new(
+        in_workers(3, 'My::Slow::look_up'),
+        @stages,
+    )->iterator(from_array(@$values));
+}
+
+my $started   = time;
+my $first_two = answers(
+    [1 .. 1000],
+    take(2),
+);
+say for $first_two->all;
+# found 1
+# found 2
+printf "took %s\n", time - $started < 2 ? 'under 2 s, not 70' : 'too long';
+# took under 2 s, not 70
+```
+
+**How it works**
+
+`->iterator(from_array(@$values))` doesn't run anything yet. It gives
+an iterator, which runs the pipeline as the caller asks for results.
+`->all` asks for all of them, and `take(2)` stops the run after two.
+
+The stage takes values from the source only as it has room, a few at a
+time, so when `take` stops the run, the source has given only a few of
+the thousand, and the workers end. A thousand look-ups of a fifth of a
+second each, three at a time, would take about seventy seconds.
+
+**What can go wrong**
+
+Giving back a list in place of an iterator would run all thousand
+first. When a caller may stop early, give back the iterator, and let
+it decide.
+
+**Where next**
+
+[Make a stage for others to use](#make-a-stage-for-others-to-use).
+
+### Make a stage for others to use
+
+**The problem**
+
+You'd like to give other programmers a stage that checksums files in
+workers, so they can put it in their own pipelines without knowing the
+module and function behind it.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Stages.pm`:
+
+<!-- file: lib/My/Stages.pm -->
+```perl
+package My::Stages;
+use v5.36;
+use Carp qw(croak);
+use Digest::SHA;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+# A stage giving each file's SHA-256 checksum, in $n workers.
+sub checksums ($n = 4) {
+    croak "Expected a number of workers, not $n" unless $n =~ m( \A [1-9] \d* \z )x;
+    return in_workers($n, 'My::Stages::checksum_of');
+}
+
+# What each worker runs. It's in the same module, so loading the stage
+# loads the function.
+sub checksum_of ($path) {
+    return {path => $path, sha256 => Digest::SHA->new(256)->addfile($path)->hexdigest};
+}
+
+1;
+```
+
+Then save this program as `stage.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use My::Stages;
+
+# A file to try it with. Use your own.
+open my $out, '>:raw', 'waterloo.txt' or die "Can't write waterloo.txt: $!\n";
+print {$out} "Waterloo\n";
+close $out or die "Can't write waterloo.txt: $!\n";
+
+my $pipeline = Ekorn::Pipeline->new(
+    My::Stages::checksums(2),
+    sub ($file) { substr($file->{sha256}, 0, 16) . "  $file->{path}" },
+);
+
+say for $pipeline->('waterloo.txt');    # 1e3e35b48f49414e  waterloo.txt
+```
+
+**How it works**
+
+`checksums` is an ordinary function that gives back a stage: whatever
+`in_workers` gives, with the module and function filled in. A caller
+puts it in a pipeline as it would any stage, and never names
+`My::Stages::checksum_of`.
+
+Keeping the function the workers run in the same module as the stage
+means that anyone who can load the stage can load the function, and so
+can every worker.
+
+`checksums` checks its own argument, so a mistake is reported in the
+caller's words, as a stage of yours, rather than as one of
+`in_workers`'.
+
+**What can go wrong**
+
+The function a worker runs must be a named function in a module, never
+a closure, so a stage like this can't capture its caller's settings in
+a block, as a stage running in the program could. Pass them with
+`init_args`, as [chapter 2](#give-init-what-it-needs-with-init_args)
+does, from the stage's own arguments.
+
+**Where next**
+
+[Give a pipeline a name, and use it by name](#give-a-pipeline-a-name-and-use-it-by-name).
+
+### Give a pipeline a name, and use it by name
+
+**The problem**
+
+Several parts of your program look names up in the same way, with the
+same cleaning first. You'd like to define it once, by name.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Slow.pm`:
+
+<!-- file: lib/My/Slow.pm -->
+```perl
+package My::Slow;
+use v5.36;
+use Time::HiRes qw(sleep);
+
+sub look_up ($name) {
+    sleep 0.2;
+    return "found $name";
+}
+
+1;
+```
+
+Then save this program as `named.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+use Ekorn::Pipeline::Tooling qw(drop_if pipeline take);
+
+# How names are looked up, everywhere in the program.
+Ekorn::Pipeline->named(
+    look_up_names =>
+        drop_if { m( \A \s* \z )x },
+        in_workers(2, 'My::Slow::look_up'),
+);
+
+my @first = pipeline(
+    'look_up_names',
+    take(2),
+)->(
+    'Abba',
+    '',
+    'Blur',
+    'Cream',
+);
+say for @first;
+# found Abba
+# found Blur
+```
+
+**How it works**
+
+`Ekorn::Pipeline->named(look_up_names => @stages)` keeps a pipeline
+under a name. `pipeline('look_up_names', take(2))` makes a new pipeline
+of the named one's stages, then `take(2)`. The blank name is dropped
+before it reaches a worker, and the run stops after two.
+
+Naming a pipeline doesn't start any workers: they start with each run,
+at its first value, as always.
+
+**What can go wrong**
+
+A name used before it's defined fails, with Ekorn's message saying so.
+Define named pipelines as the program starts, before anything uses
+them.
+
+**Where next**
+
+[Use a pipeline as a stage](#use-a-pipeline-as-a-stage).
+
+### Use a pipeline as a stage
+
+**The problem**
+
+You have a pipeline that cleans names and looks them up in workers, and
+you'd like to use it as one step of a bigger pipeline.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Slow.pm`:
+
+<!-- file: lib/My/Slow.pm -->
+```perl
+package My::Slow;
+use v5.36;
+use Time::HiRes qw(sleep);
+
+sub look_up ($name) {
+    sleep 0.2;
+    return "found $name";
+}
+
+1;
+```
+
+Then save this program as `as-a-stage.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+use Ekorn::Pipeline::Tooling qw(take);
+
+# Trim each name, and look it up.
+my $clean_look_up = Ekorn::Pipeline->new(
+    sub ($name) { $name =~ s( \A \s+ | \s+ \z )()xgr },
+    in_workers(2, 'My::Slow::look_up'),
+);
+
+my $pipeline = Ekorn::Pipeline->new(
+    $clean_look_up,
+    sub ($found) { uc $found },
+    take(2),
+);
+
+say for $pipeline->(
+    '  Abba',
+    'Blur  ',
+    'Cream',
+);
+# FOUND ABBA
+# FOUND BLUR
+```
+
+**How it works**
+
+A pipeline given as a stage stands for its stages, in place. So
+`$pipeline` is the trimming, the workers, the upper-casing and `take`,
+one after another, and `take` stopping the run ends the workers, as it
+would if their stage were written out.
+
+**What can go wrong**
+
+Nothing here, but mind what's in workers when pipelines nest: each
+workers' stage has workers of its own, started when its first value
+reaches it, so two such stages in one pipeline run two sets at once.
+
+**Where next**
+
+[Feed values in as they arrive](#feed-values-in-as-they-arrive).
+
+### Feed values in as they arrive
+
+**The problem**
+
+Your values don't come all at once: they arrive one at a time, from a
+queue or a socket, say. You'd like them looked up in workers as they
+come, without starting workers for each.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Started.pm`:
+
+<!-- file: lib/My/Started.pm -->
+```perl
+package My::Started;
+use v5.36;
+
+# Leave a file behind for each worker that starts.
+sub note_start ($folder) {
+    open my $out, '>', "$folder/$$" or die "Can't write: $!\n";
+    close $out;
+    return;
+}
+
+sub look_up ($name) {
+    return "found $name";
+}
+
+1;
+```
+
+Then save this program as `feed.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use File::Temp qw(tempdir);
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+
+my $folder   = tempdir(CLEANUP => 1);
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(2, 'My::Started::look_up',
+        init      => 'My::Started::note_start',
+        init_args => [$folder],
+    ),
+);
+
+my $feed = $pipeline->feed;
+my @found;
+for my $name (qw(Abba Blur Cream)) {
+    # Each name arrives, and is pushed in. Some results may come back
+    # at once; the rest come later.
+    push @found, $feed->push($name);
+}
+push @found, $feed->close;
+
+say for @found;
+# found Abba
+# found Blur
+# found Cream
+my @started = glob "$folder/*";
+say scalar(@started), ' workers started, for three names';    # 2 workers started, for three names
+```
+
+**How it works**
+
+`$pipeline->feed` starts a run that you push values into, one at a
+time, as they arrive. Each `push` gives back whatever results are ready
+by then, which may be none: the workers are still working. `close` ends
+the run, and gives back the rest.
+
+The run lasts from the first push to the close, so its workers do too:
+two, started at the first name, for all three, however far apart the
+names arrive.
+
+**What can go wrong**
+
+A feed that's never closed never finishes its run, so its workers are
+kept waiting for more, and the results still with them are never
+given. Close every feed, as soon as there's nothing more to push.
+
+**Where next**
+
+Chapter 10 solves whole problems, start to finish.
