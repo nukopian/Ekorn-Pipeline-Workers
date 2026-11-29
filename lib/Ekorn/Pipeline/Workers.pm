@@ -62,7 +62,7 @@ sub _check_n ($n) {
 
 
 sub _check_pool_args ($n, $block, $window, %options) {
-    $block = _check_name(block => $block);
+    $block = _check_name('the function' => $block);
     croak 'Expected a window at least the number of workers' if $window < $n;
     for my $part (qw(init done)) {
         $options{$part} = _check_name($part => $options{$part})
@@ -92,11 +92,10 @@ sub _check_name ($part, $given) {
             . 'a worker is a new perl, which loads modules, not the program'
             if $name =~ m( \A main :: )x;
     }
-    croak "Expected $part to be the name of a function, as 'Module::function', "
-        . 'or a code reference to one: a worker is a new perl, which a closure in this one can\'t reach'
+    croak "Expected $part to be given by name, as 'Module::function', "
+        . 'or as a code reference to one: a worker is a new perl, which a closure in this one can\'t reach'
         if ref $name || !defined $name || $name !~ m( \A \w+ (?: :: \w+ )+ \z )x;
-    resolve($name)
-        // croak "Expected $part to name a function, but there's no $name";
+    resolve($name) // croak "Expected $part to exist, but there's no $name";
     return $name;
 }
 
@@ -497,18 +496,18 @@ L</done> and leaves, one still working is killed.
 
 =item Expected %s to be a named sub in a module, not an anonymous one: a worker is a new perl, which it can't reach
 
-The function, C<init> or C<done> was a code reference to an anonymous
-sub.
+The function, C<init> or C<done>, as the message names it, was a code
+reference to an anonymous sub.
 
 =item Expected %s to be a sub in a module, not the program's %s: a worker is a new perl, which loads modules, not the program
 
 It was a code reference to a sub of the program's script, in C<main>.
 
-=item Expected %s to be the name of a function, as 'Module::function', or a code reference to one: a worker is a new perl, which a closure in this one can't reach
+=item Expected %s to be given by name, as 'Module::function', or as a code reference to one: a worker is a new perl, which a closure in this one can't reach
 
 It was neither a name nor a code reference.
 
-=item Expected %s to name a function, but there's no %s
+=item Expected %s to exist, but there's no %s
 
 Its module loaded, or was already, without the function.
 
@@ -522,7 +521,8 @@ Its module loaded, or was already, without the function.
 
 =item in_workers can't send value #%s to a worker: %s
 
-The value couldn't be frozen.
+The value couldn't be frozen. Values are counted from 1, in the order
+they reached the stage; for C<once_per>, the keys it sent are.
 
 =item in_workers can't send back the results of value #%s: %s
 

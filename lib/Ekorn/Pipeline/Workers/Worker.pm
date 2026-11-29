@@ -7,7 +7,7 @@ use Storable         ();
 use Ekorn::Pipeline;
 use Ekorn::Pipeline::Gather        ();
 use Ekorn::Pipeline::Source        ();
-use Ekorn::Pipeline::Workers::Wire qw(write_frame read_frame resolve);
+use Ekorn::Pipeline::Workers::Wire qw(write_frame read_frame resolve unplaced);
 
 our $VERSION = 'v0.1.0';
 
@@ -89,7 +89,9 @@ sub run () {
         my $reply
             = eval { Storable::nfreeze([$seq, $kind, $payload]) }
             // Storable::nfreeze([
-                $seq, err => "in_workers can't send back the results of value #$seq: $@",
+                $seq,
+                err => "in_workers can't send back the results of value #$seq: "
+                . unplaced($@) . "\n",
             ]);
         write_frame($socket, $reply) or last;
     }

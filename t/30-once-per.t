@@ -62,7 +62,7 @@ subtest 'every stage\'s arguments' => sub {
         qr( there's\ no\ No::Such::Module::fn )x,
         'a name whose module won\'t load';
     like dies { in_workers(2, 'not_a_name') },
-        qr( Expected\ block\ to\ be\ the\ name\ of\ a\ function )x,
+        qr( Expected\ the\ function\ to\ be\ given\ by\ name )x,
         'a name without a module';
     like dies { once_per('key', 2, 'Work::same') },
         qr( Expected\ a\ code\ reference\ for\ the\ key )x,

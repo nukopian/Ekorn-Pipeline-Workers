@@ -9,7 +9,14 @@ package Ekorn::Pipeline::Workers::Wire;
 use Exporter qw(import);
 
 our $VERSION   = 'v0.1.0';
-our @EXPORT_OK = qw(write_frame read_frame resolve);
+our @EXPORT_OK = qw(write_frame read_frame resolve unplaced);
+
+
+# A message without the places Perl added to it: Storable's own file
+# and line, and the pool's, say nothing a caller can act on.
+sub unplaced ($message) {
+    return $message =~ s( (?: ,?\ at\ .+?\ line\ \d+ )+ \.? \n? \z )()xsr;
+}
 
 
 # The code a name gives, loading its module if it must; undef if none.
@@ -89,6 +96,13 @@ The next frame, or undef once the socket's closed.
 
 The code the name names, loading its module if it must; undef if
 there's none.
+
+=head2 unplaced
+
+    my $message = unplaced($@);
+
+The message without the files and lines Perl put at its end, such as
+Storable's own, and without its newline.
 
 =head1 AUTHOR
 

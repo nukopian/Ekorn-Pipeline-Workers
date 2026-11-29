@@ -13,7 +13,7 @@ use POSIX                          ();
 use Storable                       qw(nfreeze thaw);
 use Time::HiRes                    qw(time);
 use Ekorn::Pipeline::Errors        ();
-use Ekorn::Pipeline::Workers::Wire qw(write_frame read_frame);
+use Ekorn::Pipeline::Workers::Wire qw(write_frame read_frame unplaced);
 
 our $VERSION = 'v0.1.0';
 
@@ -61,7 +61,9 @@ sub new ($class, $n, $block, %options) {
         workers => [],                # {pid, socket, busy => job or undef}
         queue   => [],                # jobs not yet sent: {tag, seq, value, where}
         select  => IO::Select->new,
-        seq     => 0,
+        # Each value's number, for messages, counted from 1, as Ekorn
+        # counts results and stages (D15).
+        seq => 1,
     }, $class;
 }
 
@@ -147,7 +149,7 @@ sub _dispatch ($self) {
         my($seq, $value, $where) = @$job{qw(seq value where)};
         my $frame = eval { nfreeze([$seq, $value, $where]) } // eval {
             nfreeze([$seq, $value, {%$where, context => undef, original => undef}]);
-        } // croak "in_workers can't send value #$seq to a worker: $@";
+        } // croak "in_workers can't send value #$seq to a worker: " . unplaced($@);
         write_frame($worker->{socket}, $frame)
             or croak "in_workers lost worker $worker->{pid}: $!";
         delete $job->{value};
@@ -163,7 +165,7 @@ sub _dispatch ($self) {
 # run, before the first value goes. A failed init croaks here.
 sub _start ($self) {
     my $setup = eval { nfreeze($self->{setup}) }
-        // croak "in_workers can't send its init_args to a worker: $@";
+        // croak "in_workers can't send its init_args to a worker: " . unplaced($@);
     my $listener = IO::Socket::INET->new(
         Listen    => 128, LocalAddr => '127.0.0.1',
         LocalPort => 0,   Proto     => 'tcp',
@@ -226,6 +228,7 @@ sub _start ($self) {
         next if $ready;
         my $pid = $worker->{pid};
         $self->shut_down('died');
+        chomp $error;
         croak "in_workers' worker couldn't be set up: $error";
     }
     return;

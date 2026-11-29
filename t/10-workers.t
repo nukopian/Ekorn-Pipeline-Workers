@@ -48,20 +48,21 @@ subtest
         like dies {
             in_workers(2, sub { 1 })
         },
-        qr( Expected\ block\ to\ be\ a\ named\ sub\ in\ a\ module,\ not\ an\ anonymous\ one )x,
+        qr( Expected\ the\ function\ to\ be\ a\ named\ sub\ in\ a\ module,\ not\ an\ anonymous\ one )x,
         'an anonymous sub';
         like dies { in_workers(2, \&in_the_script) },
-        qr( Expected\ block\ to\ be\ a\ sub\ in\ a\ module,\ not\ the\ program's\ main::in_the_script )x,
+        qr( Expected\ the\ function\ to\ be\ a\ sub\ in\ a\ module,\ not\ the\ program's\ main::in_the_script )x,
         'a sub of the program\'s script';
         like dies { in_workers(2, 'Work::nothing_here') },
-        qr( there's\ no\ Work::nothing_here )x, 'a name of nothing';
+        qr( Expected\ the\ function\ to\ exist,\ but\ there's\ no\ Work::nothing_here )x,
+        'a name of nothing';
         like dies { in_workers(2, \&Work::nothing_here) },
         qr( there's\ no\ Work::nothing_here )x, 'a code reference to nothing';
         like dies {
             in_workers(2, 'Work::same', init => sub { 1 })
         }, qr( Expected\ init\ to\ be\ a\ named\ sub )x, 'init';
         like dies { in_workers(2, ['Work::same']) },
-        qr( Expected\ block\ to\ be\ the\ name\ of\ a\ function )x,
+        qr( Expected\ the\ function\ to\ be\ given\ by\ name )x,
         'something else';
     };
 
@@ -179,7 +180,7 @@ subtest 'a worker that dies hard is that value\'s error' => sub {
     like dies {
         Ekorn::Pipeline->new(in_workers(2, 'Work::exits_at_two'))->(1 .. 6)
     },
-        qr( worker\ -?\d+\ exited,\ status\ \d+,\ with\ value\ \#1 )x,
+        qr( worker\ -?\d+\ exited,\ status\ \d+,\ with\ value\ \#2 )x,
         'says which value';
     ok all_reaped(), 'every worker reaped';
 };
@@ -187,10 +188,11 @@ subtest 'a worker that dies hard is that value\'s error' => sub {
 subtest 'what can\'t cross' => sub {
     like dies {
         Ekorn::Pipeline->new(in_workers(2, 'Work::same'))->(sub { 1 })
-    }, qr( can't\ send\ value\ \#0 )x,
+    },
+        qr( can't\ send\ value\ \#1\ to\ a\ worker:\ Can't\ store\ CODE\ items\ at\ \S+\ line\ \d+\.\n \z )x,
         'a code reference given';
     like dies { Ekorn::Pipeline->new(in_workers(2, 'Work::gives_code'))->(1) },
-        qr( can't\ send\ back\ the\ results\ of\ value\ \#0 )x,
+        qr( can't\ send\ back\ the\ results\ of\ value\ \#1:\ Can't\ store\ CODE\ items\n \z )x,
         'a code reference returned';
     ok all_reaped(), 'every worker reaped';
 };
@@ -211,7 +213,7 @@ subtest 'each worker set up once, given arguments; done as it leaves' => sub {
         Ekorn::Pipeline->new(in_workers(
             2, 'Work::same', init => 'Work::no_database',))->(1 .. 5)
     },
-        qr( worker\ couldn't\ be\ set\ up:\ no\ database )x,
+        qr( worker\ couldn't\ be\ set\ up:\ no\ database\ at\ \S+\ line\ \d+\.\n \z )x,
         'a failed init is the run\'s error';
     ok all_reaped(), 'every worker reaped';
 };
