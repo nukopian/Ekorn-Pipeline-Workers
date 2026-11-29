@@ -10,7 +10,7 @@ package Ekorn::Pipeline::Workers;
 # init and done.
 #
 # - in_workers($n, $block): results in the order the values came;
-# - in_workers_any($n, $block): results as they finish;
+# - in_workers_as_ready($n, $block): results as they finish;
 # - once_per($key, $n, $block, join => ...): the block run once per key,
 #   in the workers, each value joined with its key's results.
 #
@@ -31,7 +31,7 @@ use Ekorn::Pipeline::Workers::Pool ();
 use Ekorn::Pipeline::Workers::Wire qw(resolve);
 
 our $VERSION   = 'v0.1.0';
-our @EXPORT_OK = qw(in_workers in_workers_any once_per);
+our @EXPORT_OK = qw(in_workers in_workers_as_ready once_per);
 
 # Croak at the line that called Ekorn::Pipeline.
 our @CARP_NOT
@@ -101,7 +101,7 @@ sub _check_name ($part, $given) {
 # As in_workers, but passing each value's results on as soon as they're
 # back, in the order they finish, so one slow value holds up none of the
 # rest.
-sub in_workers_any ($n, $block, %options) {
+sub in_workers_as_ready ($n, $block, %options) {
     return in_workers($n, $block, %options, ordered => 0);
 }
 
@@ -383,10 +383,10 @@ in the order the values came. At most C<window> values, by default
 C<2 * $n>, are sent and not yet passed on. A function may give no
 results, or several, as a stage may.
 
-=head2 in_workers_any
+=head2 in_workers_as_ready
 
-    in_workers_any($n, 'Module::function', %options)
-    in_workers_any($n, \&Module::function, %options)
+    in_workers_as_ready($n, 'Module::function', %options)
+    in_workers_as_ready($n, \&Module::function, %options)
 
 The same, passing each value's results on as they're back, so one slow
 value holds up none of the rest.

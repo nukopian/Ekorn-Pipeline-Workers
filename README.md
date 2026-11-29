@@ -35,7 +35,7 @@ a function in a module, named as `'Module::function'` or given as
 up once, given `init_args`, such as a DSN to connect from; `done`
 tears it down.
 - **In order, or as they're back.** `in_workers` passes results
-on in the order the values came; `in_workers_any` as each is back;
+on in the order the values came; `in_workers_as_ready` as each is back;
 `once_per` runs the function once a key, and joins each value with
 its key's results.
 - **Where each result came from.** The stages after it see each

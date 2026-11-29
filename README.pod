@@ -38,7 +38,7 @@ up once, given C<init_args>, such as a DSN to connect from; C<done>
 tears it down.
 
 =item * B<In order, or as they're back.> C<in_workers> passes results
-on in the order the values came; C<in_workers_any> as each is back;
+on in the order the values came; C<in_workers_as_ready> as each is back;
 C<once_per> runs the function once a key, and joins each value with
 its key's results.
 

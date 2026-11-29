@@ -9,7 +9,7 @@ use Time::HiRes qw(time);
 
 use Ekorn::Pipeline;
 use Ekorn::Pipeline::Tooling qw(:core :flow :sources :context source);
-use Ekorn::Pipeline::Workers qw(in_workers in_workers_any once_per);
+use Ekorn::Pipeline::Workers qw(in_workers in_workers_as_ready once_per);
 use Work;
 
 my $dir = tempdir(CLEANUP => 1);
@@ -78,7 +78,8 @@ subtest 'a code reference to a named sub, as its name' => sub {
         ],
         [map { "hi $_" } 1 .. 4], 'init and done too';
     is scalar(grep { m( \A done\ )x } logged($log)), 2, 'done in each worker';
-    is [Ekorn::Pipeline->new(in_workers_any(2, \&Work::times_ten))->(1 .. 3)]
+    is [
+        Ekorn::Pipeline->new(in_workers_as_ready(2, \&Work::times_ten))->(1 .. 3)]
         ->@*, 3, 'unordered';
     my @rows = map { {id => $_, key => $_ % 2} } 1 .. 4;
     is [
@@ -219,7 +220,8 @@ subtest 'the block sees where its value stands' => sub {
 subtest 'unordered: as they finish' => sub {
     my $start = time;
     my @got
-        = Ekorn::Pipeline->new(in_workers_any(4, 'Work::slow_first'))->(1 .. 20);
+        = Ekorn::Pipeline->new(in_workers_as_ready(4, 'Work::slow_first'))
+        ->(1 .. 20);
     my $took = time - $start;
     is [sort { $a <=> $b } @got], [1 .. 20], 'every value';
     is $got[-1],                  1,         'the slow one last';
@@ -228,11 +230,11 @@ subtest 'unordered: as they finish' => sub {
 subtest 'each result says where it came from, after the stage' => sub {
     is [
         Ekorn::Pipeline->new(
-            in_workers_any(3, 'Work::jittery'), sub { result_original . '=' . $_ },
+            in_workers_as_ready(3, 'Work::jittery'), sub { result_original . '=' . $_ },
         )->(1 .. 9)]
         ->@*, 9, 'nine';
     my @got = Ekorn::Pipeline->new(
-        in_workers_any(3, 'Work::jittery'),
+        in_workers_as_ready(3, 'Work::jittery'),
         sub { result_original . '=' . $_ },
     )->(1 .. 9);
     is [sort @got], [sort map { "$_=" . $_ * 10 } 1 .. 9],

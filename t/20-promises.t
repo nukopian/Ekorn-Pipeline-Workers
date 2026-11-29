@@ -13,7 +13,7 @@ use Ekorn::Pipeline;
 use Ekorn::Pipeline::Tooling qw(
     :core :flow :batch :taps :sources :context
     source);
-use Ekorn::Pipeline::Workers qw(in_workers in_workers_any once_per);
+use Ekorn::Pipeline::Workers qw(in_workers in_workers_as_ready once_per);
 use Work;
 
 
@@ -51,10 +51,12 @@ subtest 'every way of reading a run agrees' => sub {
         = every_way([in_workers(3, 'Work::times_ten'), sub { $_ + 1 }], 1 .. 7);
     is $ordered->{$_}, [map { $_ * 10 + 1 } 1 .. 7], "in_workers, $_"
         for qw(called all next);
-    my $any
-        = every_way([in_workers_any(3, 'Work::times_ten'), sub { $_ + 1 }], 1 .. 7);
+    my $any = every_way(
+        [in_workers_as_ready(3, 'Work::times_ten'), sub { $_ + 1 }],
+        1 .. 7,
+    );
     is [sort { $a <=> $b } @{ $any->{$_} }], [map { $_ * 10 + 1 } 1 .. 7],
-        "in_workers_any, $_"
+        "in_workers_as_ready, $_"
         for qw(called all next);
     my $keyed
         = every_way([once_per(sub { $_ % 3 }, 2, 'Work::times_ten')], 1 .. 7);
@@ -75,14 +77,14 @@ subtest 'each result its own original, beside stages that hold values back' =>
         [map { "row $_ gave " . $_ * 10 } 0 .. 5], 'after it: each its own';
         is [
             Ekorn::Pipeline->new(
-                in_workers_any(3, 'Work::jittery'), sub { $origin->() . " gave $_" },
+                in_workers_as_ready(3, 'Work::jittery'), sub { $origin->() . " gave $_" },
             )
             ->iterator(rows(@names))
             ->all
         ]->@*, 6, 'unordered: six';
         is [
             sort map { $_ } Ekorn::Pipeline->new(
-                in_workers_any(3, 'Work::jittery'), sub { $origin->() . " gave $_" },
+                in_workers_as_ready(3, 'Work::jittery'), sub { $origin->() . " gave $_" },
             )
             ->iterator(rows(@names))
             ->all

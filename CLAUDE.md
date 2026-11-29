@@ -10,7 +10,7 @@ The shared practice, from its working copy beside this one
 Stages for Ekorn::Pipeline that run each value in a worker process, for
 blocking libraries, such as the DBI, and work for the CPU:
 `in_workers($n, 'Module::function')`, giving results in the order the
-values came; `in_workers_any`, giving them as they're back; and
+values came; `in_workers_as_ready`, giving them as they're back; and
 `once_per($key, $n, 'Module::function', join => ...)`, running the
 function once a key. Each worker is a fresh perl, never a clone, on
 every platform, talking to the program on a loopback socket of its

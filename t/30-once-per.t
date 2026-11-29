@@ -13,7 +13,7 @@ use Time::HiRes qw(time);
 
 use Ekorn::Pipeline;
 use Ekorn::Pipeline::Tooling qw(:core :flow :sources :context source);
-use Ekorn::Pipeline::Workers qw(in_workers in_workers_any once_per);
+use Ekorn::Pipeline::Workers qw(in_workers in_workers_as_ready once_per);
 use Work;
 
 my $dir = tempdir(CLEANUP => 1);
