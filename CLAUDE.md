@@ -35,7 +35,8 @@ with its own roadmap. Until then, these differ from the practice:
   decided on 2026-11-28 they'd be kept, rather than a second list here
   that could drift from it. Read that record at the start of a session
   that works on this distribution.
-- **The prototypes** this grew from are on Ekorn-Pipeline's branch
+- **The prototypes** this grew from are on Ekorn-Pipeline's tag
+  `archive/2026-0065-mce-worker-stages`, once the branch
   `experiment/2026-0065-mce-worker-stages`: `fresh-perls/` is this one;
   the MCE pool beside it was tried and dropped, as Windows tears its
   workers down. Its README has what was found.
