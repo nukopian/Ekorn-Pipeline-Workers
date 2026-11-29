@@ -128,10 +128,11 @@ jobs:
           install-modules: DBIx::Squirrel DBD::SQLite Future::AsyncAwait IO::Async
       # Futures requires Ekorn v0.5.1, which cpanmetadb's lookup of a
       # range didn't find the day it was released, so it's installed by
-      # its path, which needs no index, first.
+      # its path, which needs no index, first; into local/, where the
+      # action installs, and which comes first in PERL5LIB.
       - name: Ekorn::Pipeline::Futures, from git
         timeout-minutes: 10
-        run: cpanm -n CPANIC/Ekorn-Pipeline-v0.5.1.tar.gz https://github.com/nukopian/Ekorn-Pipeline-Futures.git@develop
+        run: cpanm -n -L local CPANIC/Ekorn-Pipeline-v0.5.1.tar.gz https://github.com/nukopian/Ekorn-Pipeline-Futures.git@develop
       - name: prove
         timeout-minutes: 15
         run: prove -l xt/howto.t xt/manuals.t
@@ -174,10 +175,11 @@ jobs:
           install-modules-args: --with-develop
       # Futures requires Ekorn v0.5.1, which cpanmetadb's lookup of a
       # range didn't find the day it was released, so it's installed by
-      # its path, which needs no index, first.
+      # its path, which needs no index, first; into local/, where the
+      # action installs, and which comes first in PERL5LIB.
       - name: Ekorn::Pipeline::Futures, from git
         timeout-minutes: 10
-        run: cpanm -n CPANIC/Ekorn-Pipeline-v0.5.1.tar.gz https://github.com/nukopian/Ekorn-Pipeline-Futures.git@develop
+        run: cpanm -n -L local CPANIC/Ekorn-Pipeline-v0.5.1.tar.gz https://github.com/nukopian/Ekorn-Pipeline-Futures.git@develop
       - name: coverage
         run: scripts/coverage
       - name: the POD's spelling, as Minilla's release test checks it, the manuals and the how-to
