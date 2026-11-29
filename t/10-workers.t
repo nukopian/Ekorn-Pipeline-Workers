@@ -109,14 +109,17 @@ subtest 'in new perls, not this one' => sub {
 
 subtest 'faster, for work that waits' => sub {
     my $start = time;
-    my @got   = Ekorn::Pipeline->new(in_workers(8, 'Work::nap'))->(1 .. 16);
+    my @got   = Ekorn::Pipeline->new(in_workers(8, 'Work::nap'))->(1 .. 32);
     my $took  = time - $start;
-    is \@got, [1 .. 16], 'all the values';
+    is \@got, [1 .. 32], 'all the values';
 SKIP:
     {
         skip 'under Devel::Cover, which slows every worker', 1 unless $timed;
-        ok $took < 1.5,
-            sprintf 'took %.2fs, against 1.6s one at a time, starting included', $took;
+
+        # Halfway to the 3.2s one at a time would take, for room to start
+        # eight workers, which on Windows can take half a second or more.
+        ok $took < 2.4,
+            sprintf 'took %.2fs, against 3.2s one at a time, starting included', $took;
     }
 };
 

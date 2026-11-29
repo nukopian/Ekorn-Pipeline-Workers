@@ -99,9 +99,8 @@ SKIP:
     {
         skip 'under Devel::Cover, which slows every worker', 1 unless $timed;
 
-        # Halfway to one at a time, as starting ten workers on Windows
-        # took 1.54s in all once: two at a time would take 1.5s, and
-        # starting them more.
+        # Halfway to the 3s one at a time would take, for room to start
+        # ten workers: on Windows it once took 1.54s in all.
         ok $took < 2.25,
             sprintf 'took %.2fs: ten 0.3s lookups at once, against 3s one at a time',
             $took;
