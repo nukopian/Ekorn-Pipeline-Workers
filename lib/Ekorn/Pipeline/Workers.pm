@@ -31,7 +31,7 @@ use Ekorn::Pipeline::Workers::Pool ();
 use Ekorn::Pipeline::Workers::Wire qw(resolve);
 
 our $VERSION   = 'v0.1.0';
-our @EXPORT_OK = qw(in_workers in_workers_as_ready once_per in_workers_any);
+our @EXPORT_OK = qw(in_workers in_workers_as_ready once_per);
 
 # Croak at the line that called Ekorn::Pipeline.
 our @CARP_NOT
@@ -104,11 +104,6 @@ sub _check_name ($part, $given) {
 sub in_workers_as_ready ($n, $block, %options) {
     return in_workers($n, $block, %options, ordered => 0);
 }
-
-# Its old name, the same sub, until DBIx-Squirrel's checks of its rows,
-# which this distribution's CI runs, call it by the new one; removed
-# before v0.1.0 (Ekorn-Pipeline's 2026-0065, D8).
-*in_workers_any = \&in_workers_as_ready;
 
 
 sub in_workers ($n, $block, %options) {
@@ -395,12 +390,6 @@ results, or several, as a stage may.
 
 The same, passing each value's results on as they're back, so one slow
 value holds up none of the rest.
-
-=head2 in_workers_any
-
-The old name of L</in_workers_as_ready>, the same sub, kept until the
-checks that still call it are moved to the new one. It goes before the
-first release.
 
 =head2 once_per
 
