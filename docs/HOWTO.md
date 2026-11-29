@@ -50,6 +50,7 @@ Which one fits depends on what each value's work waits for:
 - [2. Setting each worker up](#2-setting-each-worker-up)
 - [3. Databases, with DBIx::Squirrel](#3-databases-with-dbixsquirrel)
 - [4. Look each key up once, with `once_per`](#4-look-each-key-up-once-with-once_per)
+- [5. Ekorn's parts, around the stages](#5-ekorns-parts-around-the-stages)
 
 ## Before you start: workers, modules and copies
 
@@ -90,9 +91,11 @@ Save this module as `lib/My/Where.pm`:
 ```perl
 package My::Where;
 use v5.36;
+use Time::HiRes qw(sleep);
 
 # Give back the number of the process the work was done in. Perl keeps
-# it in $$. The nap gives the other workers time to take a value too.
+# it in $$. The nap, a fifth of a second, which Time::HiRes's sleep
+# allows, gives the other workers time to take a value too.
 sub process_of ($value) {
     sleep 0.2;
     return $$;
@@ -666,6 +669,7 @@ Save this module as `lib/My/Uneven.pm`:
 ```perl
 package My::Uneven;
 use v5.36;
+use Time::HiRes qw(sleep);
 
 # Abba takes longest, Blur the least.
 my %seconds = (Abba => 2, Blur => 0.2, Cream => 1);
@@ -699,9 +703,9 @@ say for $pipeline->(qw(Abba Blur Cream));
 
 **How it works**
 
-`sleep` here takes fractions of a second, as Perl's own `sleep` doesn't:
-recent Perls give Time::HiRes's `sleep` in its place, under
-`use v5.36`.
+`use Time::HiRes qw(sleep)` gives a `sleep` that takes fractions of a
+second. Perl's own takes whole seconds, so it would make `sleep 0.2`
+no wait at all.
 
 Blur's worker finishes first, then Cream's, then Abba's. `in_workers`
 holds Blur's and Cream's results back until Abba's is in, and passes
@@ -741,6 +745,7 @@ Save this module as `lib/My/Uneven.pm`:
 ```perl
 package My::Uneven;
 use v5.36;
+use Time::HiRes qw(sleep);
 
 # Abba takes longest, Blur the least.
 my %seconds = (Abba => 2, Blur => 0.2, Cream => 1);
@@ -786,7 +791,8 @@ on, each as it's ready. Only the order changes.
 The order now depends on timing, so it can change from one run to the
 next. When you need to know which value a result came from, put it in
 the result, as `look_up` does with the name, or ask Ekorn, as
-chapter 5 shows.
+[Know which value each result came from](#know-which-value-each-result-came-from)
+shows.
 
 **Where next**
 
@@ -2213,4 +2219,560 @@ explains.
 
 **Where next**
 
-Chapter 5 shows Ekorn's own parts around the stages.
+[Chapter 5](#5-ekorns-parts-around-the-stages) puts Ekorn's own parts
+around the stages.
+
+## 5. Ekorn's parts, around the stages
+
+The stages are Ekorn stages, so everything else Ekorn::Pipeline has
+works around them, unchanged: sources that read values from files,
+stages that drop or stop, sinks that write results, and the context
+that says where each result came from. Those parts run in your
+program; only the stage's function runs in the workers.
+
+Every name the recipes import from Ekorn comes from
+Ekorn::Pipeline::Tooling, which gathers them all. Ekorn::Pipeline's
+own guide, Ekorn::Pipeline::Manual::HowTo, says more about each.
+
+- [Look up each name listed in a file](#look-up-each-name-listed-in-a-file)
+- [Skip what needn't reach a worker](#skip-what-neednt-reach-a-worker)
+- [Stop after the first few, and end the rest](#stop-after-the-first-few-and-end-the-rest)
+- [Look up each row of a CSV file, and save the answers as CSV](#look-up-each-row-of-a-csv-file-and-save-the-answers-as-csv)
+- [Save the results as JSON Lines](#save-the-results-as-json-lines)
+- [Know which value each result came from](#know-which-value-each-result-came-from)
+- [Number the results](#number-the-results)
+
+### Look up each name listed in a file
+
+**The problem**
+
+The names to look up are in a file, one to a line, maybe millions of
+them. You'd like them read as the work goes, never all at once.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers:
+
+```sh
+cpanm Ekorn::Pipeline::Workers
+```
+
+**The program**
+
+Save this module as `lib/My/Slow.pm`:
+
+<!-- file: lib/My/Slow.pm -->
+```perl
+package My::Slow;
+use v5.36;
+use Time::HiRes qw(sleep);
+
+# A look-up that takes a fifth of a second.
+sub look_up ($name) {
+    sleep 0.2;
+    return "found $name";
+}
+
+1;
+```
+
+Then save this program as `from-file.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+use Ekorn::Pipeline::Tooling qw(from_file);
+
+# A file of names to try it with, one to a line. Use your own.
+open my $out, '>', 'names.txt' or die "Can't write names.txt: $!\n";
+print {$out} "Abba\nBlur\nCream\n";
+close $out or die "Can't write names.txt: $!\n";
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(3, 'My::Slow::look_up'),
+);
+
+say for $pipeline->iterator(from_file('names.txt'))->all;
+# found Abba
+# found Blur
+# found Cream
+```
+
+**How it works**
+
+`from_file('names.txt')` is a *source*: it reads the file a line at a
+time, and gives each line, without its newline, as a value.
+`$pipeline->iterator($source)` runs the pipeline over the source's
+values, and `->all` gives every result.
+
+The file is read as the stage asks for values. The stage takes a new
+one only when it has room, at most twice as many as it has workers, so
+a file of a million names is never all in memory.
+
+**What can go wrong**
+
+A file that's missing fails as the run starts, before any worker is
+started, with "Can't read names.txt: ...".
+
+**Where next**
+
+[Skip what needn't reach a worker](#skip-what-neednt-reach-a-worker).
+
+### Skip what needn't reach a worker
+
+**The problem**
+
+Your file has blank lines and comments in it. Sending those to a worker
+would waste its time.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Slow.pm`:
+
+<!-- file: lib/My/Slow.pm -->
+```perl
+package My::Slow;
+use v5.36;
+use Time::HiRes qw(sleep);
+
+# A look-up that takes a fifth of a second.
+sub look_up ($name) {
+    sleep 0.2;
+    return "found $name";
+}
+
+1;
+```
+
+Then save this program as `skip.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+use Ekorn::Pipeline::Tooling qw(drop_if from_file);
+
+# A file to try it with, with a comment and a blank line. Use your own.
+open my $out, '>', 'names.txt' or die "Can't write names.txt: $!\n";
+print {$out} "# bands to look up\nAbba\n\nBlur\n";
+close $out or die "Can't write names.txt: $!\n";
+
+my $pipeline = Ekorn::Pipeline->new(
+    drop_if { m( \A \s* (?: \# | \z ) )x },
+    in_workers(2, 'My::Slow::look_up'),
+);
+
+say for $pipeline->iterator(from_file('names.txt'))->all;
+# found Abba
+# found Blur
+```
+
+**How it works**
+
+`drop_if { ... }` is an ordinary stage, before the workers' stage. It
+drops each line its block is true for: here, a line that's blank or
+starts with `#`. It runs in your program, so it can be a block, and
+what it drops never goes to a worker.
+
+Anything cheap to decide belongs in a stage before the workers: it
+costs microseconds in your program, where sending a value to a worker
+and back costs tens of them.
+
+**What can go wrong**
+
+Put the same check inside the function instead, and every line still
+crosses to a worker and back, for nothing. Only the work that's slow
+belongs in the workers.
+
+**Where next**
+
+[Stop after the first few, and end the rest](#stop-after-the-first-few-and-end-the-rest).
+
+### Stop after the first few, and end the rest
+
+**The problem**
+
+You only need the first two results. You'd like the run to stop once it
+has them, rather than finish the rest.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Slow.pm`:
+
+<!-- file: lib/My/Slow.pm -->
+```perl
+package My::Slow;
+use v5.36;
+
+# A look-up that takes a second.
+sub look_up ($name) {
+    sleep 1;
+    return "found $name";
+}
+
+1;
+```
+
+Then save this program as `first-two.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Time::HiRes qw(time);
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+use Ekorn::Pipeline::Tooling qw(take);
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(2, 'My::Slow::look_up'),
+    take(2),
+);
+
+my $started = time;
+say for $pipeline->(1 .. 10);
+# found 1
+# found 2
+printf "took %.0f s, not 5\n", time - $started;    # took 1 s, not 5
+```
+
+**How it works**
+
+`take(2)` passes on two results, then stops the run. Ten values, two
+workers, a second each, would take five seconds in all. Here the first
+two are back after one, `take` stops the run, and the stage ends its
+workers at once: one that's idle leaves, running its `done` if it has
+one; one still busy with a value no one needs any more is ended where
+it is.
+
+**What can go wrong**
+
+A worker ended while busy doesn't finish its value, and doesn't run
+`done`. That's what you want for a look-up, but not for work that must
+finish once started, such as writing to a database: there, do the
+writing in a stage after, in your program, as
+[chapter 3](#send-rows-to-the-workers-and-write-the-results-back-in-your-program)
+does.
+
+**Where next**
+
+[Look up each row of a CSV file, and save the answers as CSV](#look-up-each-row-of-a-csv-file-and-save-the-answers-as-csv).
+
+### Look up each row of a CSV file, and save the answers as CSV
+
+**The problem**
+
+Your input is a CSV file, with a header, and you'd like a CSV file out,
+with an answer added to each row.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, and Text::CSV, which Ekorn::Pipeline uses
+for CSV:
+
+```sh
+cpanm Ekorn::Pipeline::Workers Text::CSV
+```
+
+**The program**
+
+Save this module as `lib/My/Years.pm`:
+
+<!-- file: lib/My/Years.pm -->
+```perl
+package My::Years;
+use v5.36;
+use Time::HiRes qw(sleep);
+
+my %formed = (Abba => 1972, Blur => 1988);
+
+# Add the year the artist formed to a row, given as a hash.
+sub add_formed ($row) {
+    sleep 0.2;
+    return {%$row, formed => $formed{ $row->{artist} }};
+}
+
+1;
+```
+
+Then save this program as `csv.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+use Ekorn::Pipeline::Tooling qw(from_csv to_csv);
+
+# A CSV file to try it with. Use your own.
+open my $out, '>', 'tracks.csv' or die "Can't write tracks.csv: $!\n";
+print {$out} qq(Title,Artist\nParklife,Blur\n"Knowing Me, Knowing You",Abba\n);
+close $out or die "Can't write tracks.csv: $!\n";
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(2, 'My::Years::add_formed'),
+    to_csv(file => 'formed.csv', header => [qw(title artist formed)]),
+);
+
+my($written) = $pipeline->iterator(
+    from_csv(file => 'tracks.csv', header => 1, munge => 'lc'),
+)->all;
+say "$written rows written";    # 2 rows written
+
+open my $in, '<', 'formed.csv' or die "Can't read formed.csv: $!\n";
+print <$in>;
+# title,artist,formed
+# Parklife,Blur,1988
+# "Knowing Me, Knowing You",Abba,1972
+```
+
+**How it works**
+
+`from_csv` reads the file a row at a time. `header => 1` takes the
+first line as the column names, and `munge => 'lc'` makes them lower
+case, so each row is a hash: `{title => 'Parklife', artist => 'Blur'}`.
+A hash is plain data, so it crosses to a worker as it is.
+
+`add_formed` gives back a copy of the row with `formed` added.
+
+`to_csv` is a *sink*, the last stage, which writes each result to
+`formed.csv`, the columns in the order `header` names, quoting a title
+with a comma in it. A pipeline ending in a sink gives what the sink
+gives: here, how many rows it wrote, the one result of `->all`, so
+`my($written)` takes it from the list.
+
+**What can go wrong**
+
+The sink writes in your program, never in a worker, so one file gets
+every row, in order. Writing to the file from the function instead
+would have each worker write to it at once, mixing the rows up.
+
+**Where next**
+
+[Save the results as JSON Lines](#save-the-results-as-json-lines).
+
+### Save the results as JSON Lines
+
+**The problem**
+
+Your results are records, and you'd like them saved so that another
+program can read them back: one JSON object to a line.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Years.pm`:
+
+<!-- file: lib/My/Years.pm -->
+```perl
+package My::Years;
+use v5.36;
+use Time::HiRes qw(sleep);
+
+my %formed = (Abba => 1972, Blur => 1988);
+
+# Give an artist's record.
+sub record_of ($artist) {
+    sleep 0.2;
+    return {artist => $artist, formed => $formed{$artist}};
+}
+
+1;
+```
+
+Then save this program as `jsonl.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+use Ekorn::Pipeline::Tooling qw(to_jsonl);
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(2, 'My::Years::record_of'),
+    to_jsonl(file => 'artists.jsonl', json => {canonical => 1}),
+);
+
+my $written = $pipeline->(qw(Abba Blur));
+say "$written written";    # 2 written
+
+open my $in, '<', 'artists.jsonl' or die "Can't read artists.jsonl: $!\n";
+print <$in>;
+# {"artist":"Abba","formed":1972}
+# {"artist":"Blur","formed":1988}
+```
+
+**How it works**
+
+`to_jsonl` writes each result as JSON, on a line of its own, and gives
+how many it wrote. `json => {canonical => 1}` sorts each object's keys,
+so the lines are the same every run.
+
+The records the workers send back are hashes, which is what JSON
+writes best.
+
+**What can go wrong**
+
+A result JSON can't write, such as an object, fails as the sink meets
+it. Give back plain hashes and arrays, as for anything that crosses
+from a worker.
+
+**Where next**
+
+[Know which value each result came from](#know-which-value-each-result-came-from).
+
+### Know which value each result came from
+
+**The problem**
+
+With `in_workers_as_ready`, the results come in the order they're
+ready, and your function's result doesn't say which value it was for.
+You'd like to know.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Uneven.pm`:
+
+<!-- file: lib/My/Uneven.pm -->
+```perl
+package My::Uneven;
+use v5.36;
+use Time::HiRes qw(sleep);
+
+# Abba takes longest, Blur the least.
+my %seconds = (Abba => 2, Blur => 0.2, Cream => 1);
+
+sub look_up ($name) {
+    sleep $seconds{$name};
+    return "took $seconds{$name} s";
+}
+
+1;
+```
+
+Then save this program as `original.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers_as_ready);
+use Ekorn::Pipeline::Tooling qw(result_original);
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers_as_ready(3, 'My::Uneven::look_up'),
+    sub ($result) { result_original . " $result" },
+);
+
+say for $pipeline->(qw(Abba Blur Cream));
+# Blur took 0.2 s
+# Cream took 1 s
+# Abba took 2 s
+```
+
+**How it works**
+
+`result_original`, in a stage after the workers, gives the value the
+current result was made from, as it went into the pipeline. The
+workers' stages keep each value with its result, so even out of order,
+each result knows its own: Blur's is Blur's.
+
+**What can go wrong**
+
+`result_original` works in the function too, in a worker, as the stage
+sends where each value stands with it. But an original that can't be
+copied, such as one holding an open file, is left behind, and the
+function sees `undef` for it. The value the function is given is
+usually all it needs; ask for the original in a stage after.
+
+**Where next**
+
+[Number the results](#number-the-results).
+
+### Number the results
+
+**The problem**
+
+You'd like each result numbered, 1, 2, 3, in the order they come out.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Slow.pm`:
+
+<!-- file: lib/My/Slow.pm -->
+```perl
+package My::Slow;
+use v5.36;
+use Time::HiRes qw(sleep);
+
+sub look_up ($name) {
+    sleep 0.2;
+    return "found $name";
+}
+
+1;
+```
+
+Then save this program as `numbered.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(in_workers);
+use Ekorn::Pipeline::Tooling qw(result_number);
+
+my $pipeline = Ekorn::Pipeline->new(
+    in_workers(2, 'My::Slow::look_up'),
+    sub ($result) { result_number . ". $result" },
+);
+
+say for $pipeline->(qw(Abba Blur Cream));
+# 1. found Abba
+# 2. found Blur
+# 3. found Cream
+```
+
+**How it works**
+
+`result_number` gives the number of the result the stage is making:
+the results so far, plus one. In a stage after the workers, that's the
+order they come out, whichever worker made them.
+
+**What can go wrong**
+
+The number counts results, not values. A value the function gives
+nothing for isn't counted, and one it gives two for counts twice.
+
+**Where next**
+
+Chapter 6 is for when things go wrong.
