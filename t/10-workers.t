@@ -64,7 +64,34 @@ subtest
         like dies { in_workers(2, ['Work::same']) },
         qr( Expected\ the\ function\ to\ be\ given\ by\ name )x,
         'something else';
+        # What no worker can load, found as the stage is made, not as
+        # every worker fails to (2026-0065's D21).
+        like dies { in_workers(2, 'main::in_the_script') },
+        qr( Expected\ the\ function\ to\ be\ a\ sub\ in\ a\ module,\ not\ the\ program's\ main::in_the_script )x,
+        'a sub of the program\'s script, by name';
+        like dies { in_workers(2, 'Script::Local::look') },
+        qr( Expected\ the\ function\ to\ be\ a\ sub\ in\ a\ module,\ not\ the\ program's\ Script::Local::look )x,
+        'one in another package of the script, by name';
+        like dies { in_workers(2, \&Script::Local::look) },
+        qr( not\ the\ program's\ Script::Local::look )x, 'and by code reference';
+        like dies { in_workers(2, 'Work::Error::message') },
+        qr( Expected\ the\ function\ to\ be\ in\ a\ module\ of\ its\ own\ name,\ Work::Error,\ which\ a\ worker\ can\ load )x,
+        'one in a second package of a module';
+        like dies {
+            in_workers(2, 'Work::same', done => 'Script::Local::look')
+        }, qr( Expected\ done\ to\ be\ a\ sub\ in\ a\ module )x, 'done too';
     };
+
+subtest 'init_args only with an init' => sub {
+    # Without one, they'd be given to nothing (2026-0065's D23).
+    like dies { in_workers(2, 'Work::same', init_args => [1]) },
+        qr( \A Expected\ init\ with\ init_args\ at\ \Q${\ __FILE__ }\E )x,
+        'croaks, at the caller\'s line';
+    like dies {
+        once_per(sub { $_ }, 2, 'Work::same', init_args => [1])
+    },
+        qr( \A Expected\ init\ with\ init_args\  )x, 'once_per too';
+};
 
 subtest 'options checked as the stage is made' => sub {
     # So that a misspelt one croaks, rather than giving the default
@@ -248,8 +275,13 @@ subtest 'a worker that dies hard is that value\'s error' => sub {
     like dies {
         Ekorn::Pipeline->new(in_workers(2, 'Work::exits_at_two'))->(1 .. 6)
     },
-        qr( worker\ -?\d+\ exited,\ status\ \d+,\ with\ value\ \#2 )x,
+        qr( ^ \s* in_workers\ lost\ worker\ -?\d+,\ which\ exited,\ status\ \d+,\ with\ value\ \#2 $ )xm,
         'says which value';
+    like dies {
+        Ekorn::Pipeline->new(in_workers_as_ready(2, 'Work::exits_at_two'))->(1 .. 6)
+    },
+        qr( ^ \s* in_workers_as_ready\ lost\ worker\ -?\d+,\ which\ exited, )xm,
+        'naming the stage that ran it (2026-0065\'s D22)';
     ok all_reaped(), 'every worker reaped';
 };
 
@@ -257,11 +289,28 @@ subtest 'what can\'t cross' => sub {
     like dies {
         Ekorn::Pipeline->new(in_workers(2, 'Work::same'))->(sub { 1 })
     },
-        qr( can't\ send\ value\ \#1\ to\ a\ worker:\ Can't\ store\ CODE\ items\ at\ \S+\ line\ \d+\.\n \z )x,
+        qr( in_workers\ can't\ send\ value\ \#1\ to\ a\ worker:\ Can't\ store\ CODE\ items\ at\ \S+\ line\ \d+\.\n \z )x,
         'a code reference given';
     like dies { Ekorn::Pipeline->new(in_workers(2, 'Work::gives_code'))->(1) },
-        qr( can't\ send\ back\ the\ results\ of\ value\ \#1:\ Can't\ store\ CODE\ items\n \z )x,
+        qr( in_workers\ can't\ send\ back\ the\ results\ of\ value\ \#1:\ Can't\ store\ CODE\ items\n \z )x,
         'a code reference returned';
+    # once_per sends keys, and says so, and which stage it is (D22).
+    like dies {
+        Ekorn::Pipeline->new(once_per(
+            sub {
+                sub { 1 }
+            },
+            2,
+            'Work::same',
+        ))->(1)
+    },
+        qr( once_per\ can't\ send\ key\ \#1\ to\ a\ worker:\ Can't\ store\ CODE\ items )x,
+        'a key that can\'t be frozen';
+    like dies {
+        Ekorn::Pipeline->new(once_per(sub { $_ }, 2, 'Work::gives_code'))->(1)
+    },
+        qr( once_per\ can't\ send\ back\ the\ results\ of\ key\ \#1: )x,
+        'a key\'s results that can\'t be frozen';
     ok all_reaped(), 'every worker reaped';
 };
 
@@ -281,7 +330,7 @@ subtest 'each worker set up once, given arguments; done as it leaves' => sub {
         Ekorn::Pipeline->new(in_workers(
             2, 'Work::same', init => 'Work::no_database',))->(1 .. 5)
     },
-        qr( worker\ couldn't\ be\ set\ up:\ no\ database\ at\ \S+\ line\ \d+\.\n \z )x,
+        qr( in_workers\ couldn't\ set\ up\ a\ worker:\ no\ database\ at\ \S+\ line\ \d+\.\n \z )x,
         'a failed init is the run\'s error';
     ok all_reaped(), 'every worker reaped';
 };
@@ -371,3 +420,7 @@ done_testing;
 
 # A sub of the program's script, which no worker loads.
 sub in_the_script ($x) { return $x }
+
+package Script::Local {
+    sub look ($x) { return $x }
+}

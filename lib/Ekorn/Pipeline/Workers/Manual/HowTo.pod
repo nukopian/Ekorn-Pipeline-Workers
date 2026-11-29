@@ -574,7 +574,7 @@ C<lib>, and run it with C<perl look-up.pl>:
     # ... found Abba
     # ... found Blur
     # ... found Cream
-    printf "took %.0f s\n", time - $started;    # took 1 s
+    printf "took %d s\n", time - $started;    # took 1 s
 
 B<How it works>
 
@@ -677,7 +677,7 @@ Then save this program as C<timed.pl>, beside C<lib>:
         );
         my $started = time;
         my @found   = $pipeline->(@names);
-        printf "%d workers took %.0f s\n", $workers, time - $started;
+        printf "%d workers took %d s\n", $workers, time - $started;
     }
     # 1 workers took 4 s
     # 4 workers took 1 s
@@ -692,7 +692,7 @@ Each run starts its own workers, as its first value arrives, and ends
 them as it finishes. Starting a worker means starting a perl, which
 takes about 13 milliseconds on macOS, and longer on Windows, where four
 take a quarter to half a second. So the second run's one second is a
-little more than one, which rounding hides.
+little more than one, which rounding down, as C<%d> does, hides.
 
 That's the trade the stages make. They pay off when each value's work
 takes far longer than starting a perl, as a second does. They don't
@@ -752,7 +752,7 @@ Then save this program as C<how-many.pl>, beside C<lib>:
 
     my $started = time;
     my @found   = $pipeline->(qw(Abba Blur Cream Doves));
-    printf "%d found in %.0f s\n", scalar @found, time - $started;    # 4 found in 2 s
+    printf "%d found in %d s\n", scalar @found, time - $started;    # 4 found in 2 s
 
 B<How it works>
 
@@ -1199,7 +1199,7 @@ Then save this program as C<init.pl>, beside C<lib>:
     # ... found Blur, formed 1988
     # ... found Cream, formed 1966
     # ... found Doves, formed 1998
-    printf "took %.0f s\n", time - $started;    # took 1 s
+    printf "took %d s\n", time - $started;    # took 1 s
 
 B<How it works>
 
@@ -1252,7 +1252,7 @@ Then run this:
     eval { $pipeline->(qw(Abba Blur)) };
     print $@;
     # Pipeline stage #1 failed at ...
-    #     in_workers' worker couldn't be set up: no table today at ...
+    #     in_workers couldn't set up a worker: no table today at ...
 
 The fix is in C<init>: make it succeed, or die with a message saying
 what to do, as a reader will see only that.
@@ -1641,7 +1641,7 @@ Then save this program as C<queries.pl>, beside C<lib>:
     # ... found Abba, formed 1972
     # ... found Blur, formed 1988
     # ... found Cream, formed 1966
-    printf "took %.0f s\n", time - $started;    # took 1 s
+    printf "took %d s\n", time - $started;    # took 1 s
 
 B<How it works>
 
@@ -1987,7 +1987,7 @@ Then save this program as C<once.pl>, beside C<lib>:
     # Dancing Queen: Sweden, found by ...
     # Song 2: England, found by ...
     # SOS: Sweden, found by ...
-    printf "%d tracks in %.0f s\n", scalar @tracks, time - $started;    # 5 tracks in 1 s
+    printf "%d tracks in %d s\n", scalar @tracks, time - $started;    # 5 tracks in 1 s
 
 B<How it works>
 
@@ -2295,7 +2295,7 @@ Then save this program as C<customers.pl>, beside C<lib>:
     # order 102: Bo, York
     # order 103: Ann, Leeds
     # order 104: Ann, Leeds
-    printf "took %.0f s\n", time - $started;    # took 1 s
+    printf "took %d s\n", time - $started;    # took 1 s
 
 B<How it works>
 
@@ -2553,7 +2553,7 @@ Then save this program as C<first-two.pl>, beside C<lib>:
     say for $pipeline->(1 .. 10);
     # found 1
     # found 2
-    printf "took %.0f s, not 5\n", time - $started;    # took 1 s, not 5
+    printf "took %d s, not 5\n", time - $started;    # took 1 s, not 5
 
 B<How it works>
 
@@ -2572,6 +2572,12 @@ finish once started, such as writing to a database: there, do the
 writing in a stage after, in your program, as
 L<chapter 3|/"Send rows to the workers, and write the results back in your program">
 does.
+
+A stop ends the work only while values are still coming. Once they've
+run out, the stage finishes every value it still holds before it
+passes any on, so a stop after it ends nothing early. Here ten values
+keep coming past the two the stop wants; with only three, all three
+look-ups would finish, and the run would take two seconds.
 
 B<Where next>
 
@@ -3231,7 +3237,7 @@ Then save this program as C<dies.pl>, beside C<lib>:
     eval { $pipeline->(1 .. 4) };
     print $@;
     # Pipeline stage #1 failed at ...
-    #     in_workers' worker ... exited, status ..., with value #2
+    #     in_workers lost worker ..., which exited, status ..., with value #2
 
 B<How it works>
 
@@ -5248,6 +5254,13 @@ Save this module as C<lib/My/Slow.pm>:
         return "found $name";
     }
 
+    # A second package in this file, which no worker could find.
+    package My::Slow::Inner;
+
+    sub look_up ($name) {
+        return "found $name";
+    }
+
     1;
 
 Then save this program as C<messages.pl>, beside C<lib>. Each mistake is
@@ -5268,9 +5281,12 @@ one the stages refuse as they're made:
         sub { in_workers(2, sub ($name) {$name}) },
         sub { in_workers(2, \&in_the_program) },
         sub { in_workers(2, 'look_up') },
+        sub { in_workers(2, 'main::in_the_program') },
+        sub { in_workers(2, 'My::Slow::Inner::look_up') },
         sub { in_workers(2, 'My::Slow::look_it_up') },
         sub { in_workers(2, 'My::Quick::look_up') },
         sub { in_workers(2, 'My::Slow::look_up', init_args => 'dbi:SQLite:dbname=music.db') },
+        sub { in_workers(2, 'My::Slow::look_up', init_args => ['dbi:SQLite:dbname=music.db']) },
         sub { once_per('artist', 2, 'My::Slow::look_up') },
         sub { once_per(sub ($track) { $track->{artist} }, 2, 'My::Slow::look_up', join => 'merge') },
         sub { once_per(sub ($track) { $track->{artist} }, 2, 'My::Slow::look_up', hold => 'lots') },
@@ -5285,9 +5301,12 @@ one the stages refuse as they're made:
     # Expected the function to be a named sub in a module, not an anonymous one ...
     # Expected the function to be a sub in a module, not the program's main::in_the_program ...
     # Expected the function to be given by name, as 'Module::function', or as a code reference to one ...
+    # Expected the function to be a sub in a module, not the program's main::in_the_program ...
+    # Expected the function to be in a module of its own name, My::Slow::Inner, which a worker can load at ... line ...
     # Expected the function to exist, but there's no My::Slow::look_it_up at ... line ...
     # Expected the function's module, My::Quick, to load: Can't locate My/Quick.pm ...
     # Expected init_args to be an array reference at ... line ...
+    # Expected init with init_args at ... line ...
     # Expected a code reference for the key at ... line ...
     # Expected a code reference to join at ... line ...
     # Expected hold to be a whole number at ... line ...
@@ -5332,6 +5351,10 @@ Move the function from your program into a module: L<Name the function with a co
 
 Name the function with its module, C<'My::Slow::look_up'>, not alone.
 
+=item Expected %s to be in a module of its own name, %s, which a worker can load
+
+The function is in a second package of another module's file, where no worker would look for it: give it a module file of its own name.
+
 =item Expected %s to exist, but there's no %s
 
 The module loaded, but has no function of that name: check its spelling.
@@ -5343,6 +5366,10 @@ Perl couldn't load the module, for the reason given: L<Run three slow jobs at on
 =item Expected init_args to be an array reference
 
 Put C<init>'s arguments in C<[...]>: L<Give C<init> what it needs|/"Give init what it needs, with init_args">.
+
+=item Expected init with init_args
+
+C<init_args> are given to C<init>, which you left out: add it, or drop them.
 
 =item Expected a code reference for the key
 
@@ -5360,39 +5387,39 @@ Give C<hold> a number of values, such as C<100>, or 0.
 
 A value gave no key: L<Look each artist up once|/"Look each artist up once, for all their tracks">.
 
-=item in_workers can't send value #%s to a worker: %s
+=item %s can't send %s #%s to a worker: %s
 
 The value can't be copied: L<What a worker is given is a copy|/"What a worker is given is a copy">.
 
-=item in_workers can't send back the results of value #%s: %s
+=item %s can't send back the results of %s #%s: %s
 
 What the function returned can't be copied: L<Give several results, or none|/"Give several results, or none">.
 
-=item in_workers can't send its init_args to a worker: %s
+=item %s can't send its init_args to a worker: %s
 
 C<init_args> holds what can't be copied, such as a handle: L<Run slow queries side by side|/"Run slow queries side by side, each worker connecting for itself">.
 
-=item in_workers' worker couldn't be set up: %s
+=item %s couldn't set up a worker: %s
 
 C<init> died, with its message: L<Set each worker up once|/"Set each worker up once, with init">.
 
-=item in_workers' worker %s exited, status %s, with value #%s
+=item %s lost worker %s, which exited, status %s, with %s #%s
 
 A worker ended without answering: L<Know when a worker dies|/"Know when a worker dies">.
 
-=item in_workers' workers didn't start within 30s
+=item %s waited 30s for its workers to start
 
 The workers didn't start, or didn't connect back: a computer far too busy, or something stopping new processes.
 
-=item in_workers can't listen for its workers: %s
+=item %s can't listen for its workers: %s
 
 It couldn't open a socket on 127.0.0.1 for the workers to connect to, as security software might forbid.
 
-=item in_workers couldn't start a worker: %s
+=item %s couldn't start a worker: %s
 
 The system wouldn't start another process, as when too many are running.
 
-=item in_workers lost worker %s: %s
+=item %s lost worker %s: %s
 
 A worker's connection broke while a value was being sent.
 
@@ -5403,11 +5430,14 @@ can make them; each says what the system said.
 
 B<What can go wrong>
 
-The first thirteen come as the stage is made, so they name the line that
+The first sixteen come as the stage is made, so they name the line that
 made it. The rest come from a run, so they follow "Pipeline stage #1
-failed at ...", which names the line that ran the pipeline,
-and C<%s> is filled in with the value's number, counted from 1, the
-worker's process number, or what Storable or the system said.
+failed at ...", which names the line that ran the pipeline. Each
+starts with the name of the stage that gave it, C<in_workers>,
+C<in_workers_as_ready> or C<once_per>, and C<once_per>'s speak of keys,
+not values, as keys are what it sends. The other C<%s>s are filled in
+with the value's number, counted from 1, the worker's process number,
+or what Storable or the system said.
 
 Messages from your own function, or a library it calls, are passed on
 as they were. The module's own documentation, Ekorn::Pipeline::Workers,

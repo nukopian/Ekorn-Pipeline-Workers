@@ -9,7 +9,6 @@ use Test2::Plugin::NoWarnings;
 use File::Temp qw(tempdir);
 use FindBin    qw($Bin);
 use lib "$Bin/lib";
-use Time::HiRes qw(time);
 
 use Ekorn::Pipeline;
 use Ekorn::Pipeline::Tooling qw(:core :flow :sources :context source);
@@ -88,22 +87,27 @@ subtest 'a key asked for while it\'s in flight waits for that lookup' => sub {
 };
 
 subtest 'distinct keys concurrently' => sub {
-    my $start = time;
-    my @got   = Ekorn::Pipeline->new(once_per(
-        sub { $_->{postcode} },   10,                             'Work::slow_lookup',
+    my @got = Ekorn::Pipeline->new(once_per(
+        sub { $_->{postcode} },   10,                             'Work::timed_lookup',
         init => 'Work::log_path', init_args => ["$dir/many.log"], join => $enrich,
     ))->(@rows);
-    my $took = time - $start;
     is scalar @got, 100, 'every row';
+    my @lookups = map { [split] } logged("$dir/many.log");
+    is [sort map { $_->[0] } @lookups], [sort map { "PC$_" } 0 .. 9],
+        'each key looked up once';
 SKIP:
     {
         skip 'under Devel::Cover, which slows every worker', 1 unless $timed;
 
-        # Halfway to the 3s one at a time would take, for room to start
-        # ten workers: on Windows it once took 1.54s in all.
-        ok $took < 2.25,
-            sprintf 'took %.2fs: ten 0.3s lookups at once, against 3s one at a time',
-            $took;
+        # Every lookup started before any had ended, so all ten ran at
+        # once. Timed by the lookups themselves, not the run, as starting
+        # ten workers on Windows can take as long as the lookups do
+        # (2026-0065's wash-up).
+        my($last_start) = sort { $b <=> $a } map { $_->[1] } @lookups;
+        my($first_end)  = sort { $a <=> $b } map { $_->[2] } @lookups;
+        ok $last_start < $first_end,
+            sprintf 'the last started %.2fs before the first ended',
+            $first_end - $last_start;
     }
 };
 

@@ -51,9 +51,17 @@ sub _kill (@pids) {
 # at a time, and talking to the parent on a socket of its own, on the
 # loopback, which select can wait on, on Windows too.
 sub new ($class, $n, $block, %options) {
+    # The stage's name, and what it sends, for its messages (2026-0065's
+    # D22): once_per sends keys.
+    my $stage = $options{stage} // 'in_workers';
+    my $what  = $options{what}  // 'value';
     return bless {
         n     => $n,
+        stage => $stage,
+        what  => $what,
         setup => {
+            stage     => $stage,
+            what      => $what,
             block     => $block,
             init      => $options{init},
             init_args => $options{init_args} // [],
@@ -107,8 +115,8 @@ sub poll ($self, $timeout) {
             push @replies,
                 [
                     $job->{tag},
-                    err =>
-                    "in_workers' worker $worker->{pid} exited, status $?, with value #$job->{seq}\n",
+                    err => "$self->{stage} lost worker $worker->{pid}, which exited, "
+                    . "status $?, with $self->{what} #$job->{seq}\n",
                 ];
             $self->{workers} = [grep { $_ != $worker } @{ $self->{workers} }];
         }
@@ -151,9 +159,11 @@ sub _dispatch ($self) {
         my($seq, $value, $where) = @$job{qw(seq value where)};
         my $frame = eval { nfreeze([$seq, $value, $where]) } // eval {
             nfreeze([$seq, $value, {%$where, context => undef, original => undef}]);
-        } // croak "in_workers can't send value #$seq to a worker: " . unplaced($@);
+        }
+            // croak "$self->{stage} can't send $self->{what} #$seq to a worker: "
+            . unplaced($@);
         write_frame($worker->{socket}, $frame)
-            or croak "in_workers lost worker $worker->{pid}: $!";
+            or croak "$self->{stage} lost worker $worker->{pid}: $!";
         delete $job->{value};
         $worker->{busy} = $job;
         $self->{select}->add($worker->{socket});
@@ -167,12 +177,14 @@ sub _dispatch ($self) {
 # is set up, init run, before the first value goes. A failed init
 # croaks here.
 sub _start ($self) {
-    my $setup = eval { nfreeze($self->{setup}) }
-        // croak "in_workers can't send its init_args to a worker: " . unplaced($@);
+    my $setup
+        = eval { nfreeze($self->{setup}) }
+        // croak "$self->{stage} can't send its init_args to a worker: "
+        . unplaced($@);
     my $listener = IO::Socket::INET->new(
         Listen    => 128, LocalAddr => '127.0.0.1',
         LocalPort => 0,   Proto     => 'tcp',
-    ) or croak "in_workers can't listen for its workers: $!";
+    ) or croak "$self->{stage} can't listen for its workers: $!";
     my $port  = $listener->sockport;
     my $token = _token();
     # The worker's module is loaded by its -e code, not by -M, so that
@@ -193,10 +205,10 @@ sub _start ($self) {
         if ($^O eq 'MSWin32') {
             local $ENV{token_variable()} = $token;
             $pid = system 1, @command;
-            croak "in_workers couldn't start a worker: $!" if $pid <= 0;
+            croak "$self->{stage} couldn't start a worker: $!" if $pid <= 0;
         }
         else {
-            $pid = fork // croak "in_workers couldn't start a worker: $!";
+            $pid = fork // croak "$self->{stage} couldn't start a worker: $!";
             if ($pid == 0) {
                 local $ENV{token_variable()} = $token;
                 exec @command or POSIX::_exit(127);
@@ -211,7 +223,7 @@ sub _start ($self) {
         my $remaining = $until - time;
         if ($remaining <= 0 || !$wait->can_read($remaining)) {
             $self->_abandon(\%pids);
-            croak "in_workers' workers didn't start within 30s";
+            croak "$self->{stage} waited 30s for its workers to start";
         }
         my $socket = $listener->accept or next;
         binmode $socket;
@@ -234,7 +246,7 @@ sub _start ($self) {
         my $pid = $worker->{pid};
         $self->shut_down('died');
         chomp $error;
-        croak "in_workers' worker couldn't be set up: $error";
+        croak "$self->{stage} couldn't set up a worker: $error";
     }
     return;
 }

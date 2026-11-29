@@ -42,7 +42,7 @@ sub run () {
     my $socket = IO::Socket::INET->new(
         PeerAddr => '127.0.0.1', PeerPort => $port,
         Proto    => 'tcp',
-    ) or die "in_workers' worker couldn't connect: $!\n";
+    ) or die "A worker of Ekorn::Pipeline::Workers couldn't connect: $!\n";
     binmode $socket;
     write_frame($socket, Storable::nfreeze([$token, $$])) or exit 2;
     my $frame = read_frame($socket) // exit 0;
@@ -93,13 +93,15 @@ sub run () {
     my $run = Ekorn::Pipeline->new($stage);
     while (defined(my $job = read_frame($socket))) {
         (my $seq, $value, $where) = @{ Storable::thaw($job) };
-        ($kind, $payload) = (err => "in_workers' worker ran nothing for value #$seq\n");
+        ($kind, $payload)
+            = (err => "$setup->{stage} ran nothing for $setup->{what} #$seq\n");
         $run->iterator($source)->all;
         my $reply
             = eval { Storable::nfreeze([$seq, $kind, $payload]) }
             // Storable::nfreeze([
                 $seq,
-                err => "in_workers can't send back the results of value #$seq: "
+                err =>
+                "$setup->{stage} can't send back the results of $setup->{what} #$seq: "
                 . unplaced($@) . "\n",
             ]);
         write_frame($socket, $reply) or last;

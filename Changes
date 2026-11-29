@@ -34,6 +34,18 @@ Unreleased
       whole number, croaks as the stage is made; once_per's ordered is
       documented, and only once_per takes it (Ekorn-Pipeline 2026-0065,
       D19 and D20).
+    - A function no worker can load croaks as the stage is made: one in
+      the program's script, in any package, given by name or by code
+      reference, or one in a second package of a module's file. Each
+      used to pass, then start every worker, and fail in each with
+      "Can't locate My/Script.pm", a file the program never had
+      (Ekorn-Pipeline 2026-0065, D21).
+    - The messages a run gives name the stage that gave it, in_workers,
+      in_workers_as_ready or once_per, and once_per's speak of keys;
+      they all said in_workers, and value (Ekorn-Pipeline 2026-0065,
+      D22).
+    - init_args without an init croaks, rather than being given to
+      nothing (Ekorn-Pipeline 2026-0065, D23).
     - A worker's token is in its environment, not its command line,
       which every user of the computer can read, and comes from
       /dev/urandom where there is one (Ekorn-Pipeline 2026-0065, D16).

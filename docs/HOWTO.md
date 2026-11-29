@@ -457,7 +457,7 @@ say for $pipeline->(qw(Abba Blur Cream));
 # ... found Abba
 # ... found Blur
 # ... found Cream
-printf "took %.0f s\n", time - $started;    # took 1 s
+printf "took %d s\n", time - $started;    # took 1 s
 ```
 
 **How it works**
@@ -567,7 +567,7 @@ for my $workers (1, 4) {
     );
     my $started = time;
     my @found   = $pipeline->(@names);
-    printf "%d workers took %.0f s\n", $workers, time - $started;
+    printf "%d workers took %d s\n", $workers, time - $started;
 }
 # 1 workers took 4 s
 # 4 workers took 1 s
@@ -583,7 +583,7 @@ Each run starts its own workers, as its first value arrives, and ends
 them as it finishes. Starting a worker means starting a perl, which
 takes about 13 milliseconds on macOS, and longer on Windows, where four
 take a quarter to half a second. So the second run's one second is a
-little more than one, which rounding hides.
+little more than one, which rounding down, as `%d` does, hides.
 
 That's the trade the stages make. They pay off when each value's work
 takes far longer than starting a perl, as a second does. They don't
@@ -647,7 +647,7 @@ my $pipeline = Ekorn::Pipeline->new(
 
 my $started = time;
 my @found   = $pipeline->(qw(Abba Blur Cream Doves));
-printf "%d found in %.0f s\n", scalar @found, time - $started;    # 4 found in 2 s
+printf "%d found in %d s\n", scalar @found, time - $started;    # 4 found in 2 s
 ```
 
 **How it works**
@@ -1106,7 +1106,7 @@ say for $pipeline->(qw(Abba Blur Cream Doves));
 # ... found Blur, formed 1988
 # ... found Cream, formed 1966
 # ... found Doves, formed 1998
-printf "took %.0f s\n", time - $started;    # took 1 s
+printf "took %d s\n", time - $started;    # took 1 s
 ```
 
 **How it works**
@@ -1164,7 +1164,7 @@ my $pipeline = Ekorn::Pipeline->new(
 eval { $pipeline->(qw(Abba Blur)) };
 print $@;
 # Pipeline stage #1 failed at ...
-#     in_workers' worker couldn't be set up: no table today at ...
+#     in_workers couldn't set up a worker: no table today at ...
 ```
 
 The fix is in `init`: make it succeed, or die with a message saying
@@ -1565,7 +1565,7 @@ say for $pipeline->(qw(Abba Blur Cream));
 # ... found Abba, formed 1972
 # ... found Blur, formed 1988
 # ... found Cream, formed 1966
-printf "took %.0f s\n", time - $started;    # took 1 s
+printf "took %d s\n", time - $started;    # took 1 s
 ```
 
 **How it works**
@@ -1920,7 +1920,7 @@ say for $pipeline->(@tracks);
 # Dancing Queen: Sweden, found by ...
 # Song 2: England, found by ...
 # SOS: Sweden, found by ...
-printf "%d tracks in %.0f s\n", scalar @tracks, time - $started;    # 5 tracks in 1 s
+printf "%d tracks in %d s\n", scalar @tracks, time - $started;    # 5 tracks in 1 s
 ```
 
 **How it works**
@@ -2232,7 +2232,7 @@ say for $pipeline->(@orders);
 # order 102: Bo, York
 # order 103: Ann, Leeds
 # order 104: Ann, Leeds
-printf "took %.0f s\n", time - $started;    # took 1 s
+printf "took %d s\n", time - $started;    # took 1 s
 ```
 
 **How it works**
@@ -2483,7 +2483,7 @@ my $started = time;
 say for $pipeline->(1 .. 10);
 # found 1
 # found 2
-printf "took %.0f s, not 5\n", time - $started;    # took 1 s, not 5
+printf "took %d s, not 5\n", time - $started;    # took 1 s, not 5
 ```
 
 **How it works**
@@ -2503,6 +2503,12 @@ finish once started, such as writing to a database: there, do the
 writing in a stage after, in your program, as
 [chapter 3](#send-rows-to-the-workers-and-write-the-results-back-in-your-program)
 does.
+
+A stop ends the work only while values are still coming. Once they've
+run out, the stage finishes every value it still holds before it
+passes any on, so a stop after it ends nothing early. Here ten values
+keep coming past the two the stop wants; with only three, all three
+look-ups would finish, and the run would take two seconds.
 
 **Where next**
 
@@ -3189,7 +3195,7 @@ my $pipeline = Ekorn::Pipeline->new(
 eval { $pipeline->(1 .. 4) };
 print $@;
 # Pipeline stage #1 failed at ...
-#     in_workers' worker ... exited, status ..., with value #2
+#     in_workers lost worker ..., which exited, status ..., with value #2
 ```
 
 **How it works**
@@ -5220,6 +5226,13 @@ sub look_up ($name) {
     return "found $name";
 }
 
+# A second package in this file, which no worker could find.
+package My::Slow::Inner;
+
+sub look_up ($name) {
+    return "found $name";
+}
+
 1;
 ```
 
@@ -5242,9 +5255,12 @@ for my $mistake (
     sub { in_workers(2, sub ($name) {$name}) },
     sub { in_workers(2, \&in_the_program) },
     sub { in_workers(2, 'look_up') },
+    sub { in_workers(2, 'main::in_the_program') },
+    sub { in_workers(2, 'My::Slow::Inner::look_up') },
     sub { in_workers(2, 'My::Slow::look_it_up') },
     sub { in_workers(2, 'My::Quick::look_up') },
     sub { in_workers(2, 'My::Slow::look_up', init_args => 'dbi:SQLite:dbname=music.db') },
+    sub { in_workers(2, 'My::Slow::look_up', init_args => ['dbi:SQLite:dbname=music.db']) },
     sub { once_per('artist', 2, 'My::Slow::look_up') },
     sub { once_per(sub ($track) { $track->{artist} }, 2, 'My::Slow::look_up', join => 'merge') },
     sub { once_per(sub ($track) { $track->{artist} }, 2, 'My::Slow::look_up', hold => 'lots') },
@@ -5259,9 +5275,12 @@ for my $mistake (
 # Expected the function to be a named sub in a module, not an anonymous one ...
 # Expected the function to be a sub in a module, not the program's main::in_the_program ...
 # Expected the function to be given by name, as 'Module::function', or as a code reference to one ...
+# Expected the function to be a sub in a module, not the program's main::in_the_program ...
+# Expected the function to be in a module of its own name, My::Slow::Inner, which a worker can load at ... line ...
 # Expected the function to exist, but there's no My::Slow::look_it_up at ... line ...
 # Expected the function's module, My::Quick, to load: Can't locate My/Quick.pm ...
 # Expected init_args to be an array reference at ... line ...
+# Expected init with init_args at ... line ...
 # Expected a code reference for the key at ... line ...
 # Expected a code reference to join at ... line ...
 # Expected hold to be a whole number at ... line ...
@@ -5286,33 +5305,38 @@ Every message, what it means, and what to do:
 | Expected %s to be a named sub in a module, not an anonymous one: a worker is a new perl, which it can't reach | Move the code into a function in a module: [A worker is a new perl, not a copy of yours](#a-worker-is-a-new-perl-not-a-copy-of-yours). |
 | Expected %s to be a sub in a module, not the program's %s: a worker is a new perl, which loads modules, not the program | Move the function from your program into a module: [Name the function with a code reference](#name-the-function-with-a-code-reference). |
 | Expected %s to be given by name, as 'Module::function', or as a code reference to one: a worker is a new perl, which a closure in this one can't reach | Name the function with its module, `'My::Slow::look_up'`, not alone. |
+| Expected %s to be in a module of its own name, %s, which a worker can load | The function is in a second package of another module's file, where no worker would look for it: give it a module file of its own name. |
 | Expected %s to exist, but there's no %s | The module loaded, but has no function of that name: check its spelling. |
 | Expected %s's module, %s, to load: %s | Perl couldn't load the module, for the reason given: [Run three slow jobs at once](#run-three-slow-jobs-at-once) shows the usual one, a missing `use lib`. |
 | Expected init_args to be an array reference | Put `init`'s arguments in `[...]`: [Give `init` what it needs](#give-init-what-it-needs-with-init_args). |
+| Expected init with init_args | `init_args` are given to `init`, which you left out: add it, or drop them. |
 | Expected a code reference for the key | `once_per`'s first argument is code giving each value's key, run in your program. |
 | Expected a code reference to join | `join` is code, run in your program, given the value and its key's answer. |
 | Expected hold to be a whole number | Give `hold` a number of values, such as `100`, or 0. |
 | Expected a key for each value, not undef | A value gave no key: [Look each artist up once](#look-each-artist-up-once-for-all-their-tracks). |
-| in_workers can't send value #%s to a worker: %s | The value can't be copied: [What a worker is given is a copy](#what-a-worker-is-given-is-a-copy). |
-| in_workers can't send back the results of value #%s: %s | What the function returned can't be copied: [Give several results, or none](#give-several-results-or-none). |
-| in_workers can't send its init_args to a worker: %s | `init_args` holds what can't be copied, such as a handle: [Run slow queries side by side](#run-slow-queries-side-by-side-each-worker-connecting-for-itself). |
-| in_workers' worker couldn't be set up: %s | `init` died, with its message: [Set each worker up once](#set-each-worker-up-once-with-init). |
-| in_workers' worker %s exited, status %s, with value #%s | A worker ended without answering: [Know when a worker dies](#know-when-a-worker-dies). |
-| in_workers' workers didn't start within 30s | The workers didn't start, or didn't connect back: a computer far too busy, or something stopping new processes. |
-| in_workers can't listen for its workers: %s | It couldn't open a socket on 127.0.0.1 for the workers to connect to, as security software might forbid. |
-| in_workers couldn't start a worker: %s | The system wouldn't start another process, as when too many are running. |
-| in_workers lost worker %s: %s | A worker's connection broke while a value was being sent. |
+| %s can't send %s #%s to a worker: %s | The value can't be copied: [What a worker is given is a copy](#what-a-worker-is-given-is-a-copy). |
+| %s can't send back the results of %s #%s: %s | What the function returned can't be copied: [Give several results, or none](#give-several-results-or-none). |
+| %s can't send its init_args to a worker: %s | `init_args` holds what can't be copied, such as a handle: [Run slow queries side by side](#run-slow-queries-side-by-side-each-worker-connecting-for-itself). |
+| %s couldn't set up a worker: %s | `init` died, with its message: [Set each worker up once](#set-each-worker-up-once-with-init). |
+| %s lost worker %s, which exited, status %s, with %s #%s | A worker ended without answering: [Know when a worker dies](#know-when-a-worker-dies). |
+| %s waited 30s for its workers to start | The workers didn't start, or didn't connect back: a computer far too busy, or something stopping new processes. |
+| %s can't listen for its workers: %s | It couldn't open a socket on 127.0.0.1 for the workers to connect to, as security software might forbid. |
+| %s couldn't start a worker: %s | The system wouldn't start another process, as when too many are running. |
+| %s lost worker %s: %s | A worker's connection broke while a value was being sent. |
 
 The last four are the system failing, not your program, so no recipe
 can make them; each says what the system said.
 
 **What can go wrong**
 
-The first thirteen come as the stage is made, so they name the line that
+The first sixteen come as the stage is made, so they name the line that
 made it. The rest come from a run, so they follow "Pipeline stage #1
-failed at ...", which names the line that ran the pipeline,
-and `%s` is filled in with the value's number, counted from 1, the
-worker's process number, or what Storable or the system said.
+failed at ...", which names the line that ran the pipeline. Each
+starts with the name of the stage that gave it, `in_workers`,
+`in_workers_as_ready` or `once_per`, and `once_per`'s speak of keys,
+not values, as keys are what it sends. The other `%s`s are filled in
+with the value's number, counted from 1, the worker's process number,
+or what Storable or the system said.
 
 Messages from your own function, or a library it calls, are passed on
 as they were. The module's own documentation, Ekorn::Pipeline::Workers,

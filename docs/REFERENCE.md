@@ -57,8 +57,10 @@ and are these:
   closure in the program, nor a sub in the program's own script, so the
   function a worker runs is given by its name, `'Module::function'`, or
   as a code reference to a named sub in a module,
-  `\&Module::function`, and each worker loads its module. `init` and
-  `done` are named the same way.
+  `\&Module::function`, and each worker loads its module, by the
+  function's package: `lib/My/Work.pm` for `My::Work::square`. So the
+  package must be the module's own, not a second package in another
+  module's file. `init` and `done` are named the same way.
 - **Each worker sets itself up,** in [`init`](#init), from what
   [`init_args`](#init_args) sends it: a database's DSN, say, never its
   handle.
@@ -172,8 +174,10 @@ Each stage checks its arguments as it's made, and croaks, at the line
 that made it, if one is wrong ([Diagnostics](#diagnostics)). To check
 the function's name, it loads the function's module in the program
 too, so a name that's wrong, or a module that won't load, is found
-then, not as the workers start. So the program has the module's
-classes too, such as an error class the function dies with.
+then, not as the workers start; and so is a function no worker could
+load, one in the program's script, in any package, or in a second
+package of a module's file. So the program has the module's classes
+too, such as an error class the function dies with.
 
 ### in_workers
 
@@ -401,8 +405,8 @@ say for $shop->('Ann', 'Bob');
 
 `init` runs in every worker at once, and may take as long as it needs:
 the first value is sent once all are ready. If it dies in any worker,
-its message is the run's error, "in_workers' worker couldn't be set
-up", and no value is sent.
+its message is the run's error, "in_workers couldn't set up a
+worker", and no value is sent.
 
 ### init_args
 
@@ -412,7 +416,8 @@ init_args => [@args]
 
 An array reference of what [`init`](#init) is given. It crosses to each
 worker by Storable, so it holds data, such as a DSN and a password,
-never a handle. Without an `init`, it's given to nothing.
+never a handle. Without an `init`, it croaks, as there's nothing to
+give it to.
 
 ### done
 
@@ -726,8 +731,8 @@ say ref $@, ': ', $@->message if $@ isa My::Failures::Error;
 
 **A worker that exits without replying,** as when its function calls
 `exit`, or it's killed, is an error naming the value it had:
-"in_workers' worker %s exited, status %s, with value #%s", with its
-process number, its exit status, and the value's number.
+"in_workers lost worker %s, which exited, status %s, with value #%s",
+with its process number, its exit status, and the value's number.
 
 **A stop in the function,** an Ekorn::Pipeline::Stop, stops the run in
 its turn, with its values after every result before it:
@@ -835,9 +840,12 @@ can, as that user can read and change the program's memory already.
 Every message the stages give. The first are given as a stage is made,
 at the line that made it. The rest come from a run, so a pipeline
 reports them after "Pipeline stage #1 failed at ...", naming the line
-that ran it. In each, `%s` stands for what the message names: the
-function, `init` or `done`; a value's number, counted from 1; a
-worker's process number; or what Storable or the system said. Messages
+that ran it, and each starts with the name of the stage that gave it,
+`in_workers`, `in_workers_as_ready` or `once_per`; where one names a
+value, `once_per`'s names a key, as a key is what it sends. In each,
+`%s` stands for what the message names: the stage; the function,
+`init` or `done`; a value's number, counted from 1; a worker's process
+number; or what Storable or the system said. Messages
 from the function, or from a library it calls, are passed on as they
 were.
 
@@ -859,7 +867,12 @@ makes each of the first kind, and says what to do about every one.
   or `done` was a code reference to an anonymous sub.
 - **Expected %s to be a sub in a module, not the program's %s: a
   worker is a new perl, which loads modules, not the program:** it was
-  a code reference to a sub of the program's script, in `main`.
+  a sub of the program's script, by name or by code reference, in
+  `main` or in a package of the script's own.
+- **Expected %s to be in a module of its own name, %s, which a worker
+  can load:** it was a sub in a second package of a module's file, such
+  as `My::Two::Inner` in `My/Two.pm`, where a worker would look for
+  `My/Two/Inner.pm`.
 - **Expected %s to be given by name, as 'Module::function', or as a
   code reference to one: a worker is a new perl, which a closure in
   this one can't reach:** it was neither, or a name without its
@@ -869,6 +882,8 @@ makes each of the first kind, and says what to do about every one.
 - **Expected %s's module, %s, to load: %s:** the module wouldn't load,
   for the reason Perl gave, such as its not being found in `@INC`.
 - **Expected init_args to be an array reference.**
+- **Expected init with init_args:** `init_args` was given without an
+  `init` to give them to.
 - **Expected a code reference for the key** (from `once_per`).
 - **Expected a code reference to join** (from `once_per`).
 
@@ -876,27 +891,26 @@ makes each of the first kind, and says what to do about every one.
 
 - **Expected a key for each value, not undef** (from `once_per`): a
   value's key was undef. It's given as the value reaches the stage.
-- **in_workers can't send value #%s to a worker: %s:** the value, or
-  for `once_per` the key, couldn't be frozen.
-- **in_workers can't send back the results of value #%s: %s:** the
-  function's results couldn't be frozen.
-- **in_workers can't send its init_args to a worker: %s:** `init_args`
-  held what can't be frozen.
-- **in_workers' worker couldn't be set up: %s:** `init` died, with
-  its message; or the function, `init` or `done` wasn't there when the
-  worker loaded its module.
-- **in_workers' worker %s exited, status %s, with value #%s:** a
+- **%s can't send %s #%s to a worker: %s:** the value, or for
+  `once_per` the key, couldn't be frozen.
+- **%s can't send back the results of %s #%s: %s:** the function's
+  results couldn't be frozen.
+- **%s can't send its init_args to a worker: %s:** `init_args` held
+  what can't be frozen.
+- **%s couldn't set up a worker: %s:** `init` died, with its message;
+  or the function, `init` or `done` wasn't there when the worker loaded
+  its module.
+- **%s lost worker %s, which exited, status %s, with %s #%s:** a
   worker ended without replying, as when its function calls `exit`.
 
 The last four come from the system, not the program, so no recipe can
 make them:
 
-- **in_workers' workers didn't start within 30s:** the workers didn't
+- **%s waited 30s for its workers to start:** the workers didn't
   start, or didn't connect back, as on a computer far too busy.
-- **in_workers can't listen for its workers: %s:** the program
-  couldn't open a socket on 127.0.0.1, as security software might
-  forbid.
-- **in_workers couldn't start a worker: %s:** the system wouldn't start
+- **%s can't listen for its workers: %s:** the program couldn't open a
+  socket on 127.0.0.1, as security software might forbid.
+- **%s couldn't start a worker: %s:** the system wouldn't start
   another process.
-- **in_workers lost worker %s: %s:** a worker's connection broke while
-  a value was being sent to it.
+- **%s lost worker %s: %s:** a worker's connection broke while a value
+  was being sent to it.

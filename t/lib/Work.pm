@@ -5,7 +5,7 @@ package Work;
 # The functions the tests' workers run, by name, as a worker is a new
 # perl, which loads this module.
 
-use Time::HiRes qw(sleep);
+use Time::HiRes qw(sleep time);
 use Ekorn::Pipeline;
 use Ekorn::Pipeline::Context qw(result_number result_original);
 use Ekorn::Pipeline::Stop;
@@ -138,6 +138,17 @@ sub slow_lookup ($key, $log) {
     say { $fh } $key;
     close $fh;
     sleep 0.3;
+    return "geo:$key";
+}
+
+# Logs the key, and when its 0.3 s lookup started and ended, to $log.PID.
+sub timed_lookup ($key, $log) {
+    my $started = time;
+    sleep 0.3;
+    my $ended = time;
+    open my $fh, '>>', "$log.$$" or die $!;
+    say { $fh } "$key $started $ended";
+    close $fh;
     return "geo:$key";
 }
 
