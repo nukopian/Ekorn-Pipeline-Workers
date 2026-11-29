@@ -98,7 +98,11 @@ subtest 'distinct keys concurrently' => sub {
 SKIP:
     {
         skip 'under Devel::Cover, which slows every worker', 1 unless $timed;
-        ok $took < 1.5,
+
+        # Halfway to one at a time, as starting ten workers on Windows
+        # took 1.54s in all once: two at a time would take 1.5s, and
+        # starting them more.
+        ok $took < 2.25,
             sprintf 'took %.2fs: ten 0.3s lookups at once, against 3s one at a time',
             $took;
     }
