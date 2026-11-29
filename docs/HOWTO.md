@@ -49,6 +49,7 @@ Which one fits depends on what each value's work waits for:
 - [1. First steps](#1-first-steps)
 - [2. Setting each worker up](#2-setting-each-worker-up)
 - [3. Databases, with DBIx::Squirrel](#3-databases-with-dbixsquirrel)
+- [4. Look each key up once, with `once_per`](#4-look-each-key-up-once-with-once_per)
 
 ## Before you start: workers, modules and copies
 
@@ -1790,4 +1791,426 @@ send the worker only the columns it needs.
 
 **Where next**
 
-Chapter 4 looks each key up only once, however many rows share it.
+[Chapter 4](#4-look-each-key-up-once-with-once_per) looks each key up
+only once, however many rows share it.
+
+## 4. Look each key up once, with `once_per`
+
+Often many values share what you look up: tracks by the same artist,
+orders from the same customer, lines of a log from the same address.
+Looking the same thing up again wastes a worker. `once_per` looks up
+each *key* once, and gives every value that shares it the same answer.
+
+- [Look each artist up once, for all their tracks](#look-each-artist-up-once-for-all-their-tracks)
+- [Get only the answers, with no `join`](#get-only-the-answers-with-no-join)
+- [Keep values that can't be copied](#keep-values-that-cant-be-copied)
+- [Look each key up in a database, once](#look-each-key-up-in-a-database-once)
+
+### Look each artist up once, for all their tracks
+
+**The problem**
+
+You have a list of tracks, several by each artist, and you'd like each
+track's artist's country, which takes a second to look up. Looking it
+up for every track would look up each artist many times.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers:
+
+```sh
+cpanm Ekorn::Pipeline::Workers
+```
+
+**The program**
+
+Save this module as `lib/My/Country.pm`:
+
+<!-- file: lib/My/Country.pm -->
+```perl
+package My::Country;
+use v5.36;
+
+my %from = (Abba => 'Sweden', Blur => 'England');
+
+# Look an artist's country up: a second each, as a slow service might
+# take. It gives the number of the process it ran in, too.
+sub of ($artist) {
+    sleep 1;
+    return "$from{$artist}, found by $$";
+}
+
+1;
+```
+
+Then save this program as `once.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Time::HiRes qw(time);
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(once_per);
+
+my @tracks = (
+    {title => 'Waterloo',      artist => 'Abba'},
+    {title => 'Parklife',      artist => 'Blur'},
+    {title => 'Dancing Queen', artist => 'Abba'},
+    {title => 'Song 2',        artist => 'Blur'},
+    {title => 'SOS',           artist => 'Abba'},
+);
+
+my $pipeline = Ekorn::Pipeline->new(
+    once_per(
+        sub ($track) { $track->{artist} },
+        2,
+        'My::Country::of',
+        join => sub ($track, $country) { "$track->{title}: $country" },
+    ),
+);
+
+my $started = time;
+say for $pipeline->(@tracks);
+# Waterloo: Sweden, found by ...
+# Parklife: England, found by ...
+# Dancing Queen: Sweden, found by ...
+# Song 2: England, found by ...
+# SOS: Sweden, found by ...
+printf "%d tracks in %.0f s\n", scalar @tracks, time - $started;    # 5 tracks in 1 s
+```
+
+**How it works**
+
+`once_per` takes four things:
+
+1. **The key,** a code reference, given each value: here the track's
+   artist. It runs in your program, so it can be any code, a block
+   included.
+2. **How many workers,** as for `in_workers`.
+3. **The function,** which runs in a worker, given a key, never a
+   value: here `My::Country::of`, given "Abba" or "Blur".
+4. **`join`,** a code reference, given each value and its key's answer,
+   which makes what the stage passes on. It runs in your program too.
+
+So there are five tracks but only two artists, and only two look-ups,
+one for each, side by side: the whole run takes one second. Every
+Abba track has the same answer, from the same process, as it was looked
+up once and kept.
+
+A key asked for again while its look-up is still running, as Abba is
+for Dancing Queen, waits for that look-up, rather than starting
+another. The tracks come out in the order they went in.
+
+Keys are kept, with their answers, for the run, and forgotten at its
+end. A track waiting for its key's answer is held, up to 1,000 by
+default, after which the stage waits for answers before taking more;
+`hold => 5000`, among the options, changes that.
+
+**What can go wrong**
+
+The key must be defined. A track with no artist has no key, and the
+run fails, naming the line that ran the pipeline:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(once_per);
+
+my $pipeline = Ekorn::Pipeline->new(
+    once_per(sub ($track) { $track->{artist} }, 2, 'My::Country::of'),
+);
+eval { $pipeline->({title => 'Untitled'}) };
+print $@;
+# Pipeline stage #1 failed at ...
+#     Expected a key for each value, not undef at ...
+```
+
+The fix is to give every value a key, or to drop those without one in
+a stage before, such as `sub ($track) { defined $track->{artist} ? $track : () }`.
+
+**Where next**
+
+[Get only the answers, with no `join`](#get-only-the-answers-with-no-join).
+
+### Get only the answers, with no `join`
+
+**The problem**
+
+You have a list of names with repeats, and you'd like each one's
+answer, looked up once a name, without the values themselves.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Country.pm`:
+
+<!-- file: lib/My/Country.pm -->
+```perl
+package My::Country;
+use v5.36;
+
+my %from = (Abba => 'Sweden', Blur => 'England');
+
+sub of ($artist) {
+    sleep 1;
+    return "$artist is from $from{$artist}";
+}
+
+1;
+```
+
+Then save this program as `answers.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(once_per);
+
+my $pipeline = Ekorn::Pipeline->new(
+    once_per(sub ($name) { $name }, 2, 'My::Country::of'),
+);
+
+say for $pipeline->(qw(Abba Blur Abba));
+# Abba is from Sweden
+# Blur is from England
+# Abba is from Sweden
+```
+
+**How it works**
+
+Without a `join`, each value becomes its key's answer. The key here is
+the name itself, `sub ($name) { $name }`, so each name becomes what
+`of` said for it.
+
+Abba comes twice, and is looked up once: the second Abba gets the same
+answer as the first.
+
+**What can go wrong**
+
+Leaving out `join` drops the values, so an answer can't tell you which
+value it was for, unless it says so itself, as `of` does here. When
+you need the value too, give a `join`, as
+[the recipe before](#look-each-artist-up-once-for-all-their-tracks)
+does.
+
+**Where next**
+
+[Keep values that can't be copied](#keep-values-that-cant-be-copied).
+
+### Keep values that can't be copied
+
+**The problem**
+
+Your values hold something that can't be sent to a worker, such as a
+code reference, an open file or an object with a connection inside. You'd still like
+the slow look-ups done in workers.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, as before.
+
+**The program**
+
+Save this module as `lib/My/Country.pm`:
+
+<!-- file: lib/My/Country.pm -->
+```perl
+package My::Country;
+use v5.36;
+
+my %from = (Abba => 'Sweden', Blur => 'England');
+
+sub of ($artist) {
+    sleep 1;
+    return $from{$artist};
+}
+
+1;
+```
+
+Then save this program as `keep.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(once_per);
+
+# Each track carries a code reference, which no worker could be sent.
+my @tracks = (
+    {title => 'Waterloo', artist => 'Abba', shout => sub ($text) { uc $text }},
+    {title => 'Parklife', artist => 'Blur', shout => sub ($text) { uc $text }},
+);
+
+my $pipeline = Ekorn::Pipeline->new(
+    once_per(
+        sub ($track) { $track->{artist} },
+        2,
+        'My::Country::of',
+        join => sub ($track, $country) { $track->{shout}->("$track->{title} from $country") },
+    ),
+);
+
+say for $pipeline->(@tracks);
+# WATERLOO FROM SWEDEN
+# PARKLIFE FROM ENGLAND
+```
+
+**How it works**
+
+`once_per` sends a worker only the key: here, the artist's name, a
+string. The track itself never leaves your program. The key and `join`
+run in your program, so `join` can use anything the track holds, such
+as its code reference.
+
+So `once_per` suits values that are big, or can't be copied, as long
+as what the look-up needs fits in a key. With `in_workers`, the whole
+value goes to the worker, and a track like these would fail, as
+[What a worker is given is a copy](#what-a-worker-is-given-is-a-copy)
+showed.
+
+**What can go wrong**
+
+The key is still sent, so it must be something that can be copied: a
+string or a number, as here, or plain data. And as it's the key that
+decides what's looked up once, two values the look-up treats alike
+must give the same key: "Abba" and "ABBA" are two keys, and two
+look-ups.
+
+**Where next**
+
+[Look each key up in a database, once](#look-each-key-up-in-a-database-once).
+
+### Look each key up in a database, once
+
+**The problem**
+
+Each of many orders names a customer, and you'd like each customer's
+details from the database: one slow query per customer, not per order,
+and several at once.
+
+**You'll need**
+
+Ekorn::Pipeline::Workers, DBIx::Squirrel and DBD::SQLite:
+
+```sh
+cpanm Ekorn::Pipeline::Workers DBIx::Squirrel DBD::SQLite
+```
+
+**The program**
+
+Save this module as `lib/My/Customers.pm`:
+
+<!-- file: lib/My/Customers.pm -->
+```perl
+package My::Customers;
+use v5.36;
+use DBIx::Squirrel;
+
+# Connect, once in each worker, as it starts.
+sub connect_to ($dsn) {
+    my $dbh = DBIx::Squirrel->connect($dsn, '', '', {RaiseError => 1});
+
+    # A function that waits, to stand in for a busy server. Leave it out
+    # for yours.
+    $dbh->sqlite_create_function('pause', 1, sub ($seconds) { sleep $seconds });
+
+    return $dbh;
+}
+
+# A customer's details, by id: a plain hash, which can cross back.
+sub details ($id, $dbh) {
+    return $dbh->selectrow_hashref(
+        'SELECT name, city, pause(1) AS waited FROM customer WHERE id = ?', undef, $id,
+    );
+}
+
+sub disconnect ($dbh) {
+    $dbh->disconnect;
+    return;
+}
+
+1;
+```
+
+Then save this program as `customers.pl`, beside `lib`:
+
+```perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use File::Temp qw(tempdir);
+use Time::HiRes qw(time);
+use DBIx::Squirrel;
+use Ekorn::Pipeline;
+use Ekorn::Pipeline::Workers qw(once_per);
+
+# A database to try it with, in a file. Use your own.
+my $dsn = 'dbi:SQLite:dbname=' . tempdir(CLEANUP => 1) . '/shop.db';
+my $dbh = DBIx::Squirrel->connect($dsn, '', '', {RaiseError => 1});
+$dbh->do('CREATE TABLE customer (id INTEGER PRIMARY KEY, name TEXT, city TEXT)');
+$dbh->do('INSERT INTO customer (name, city) VALUES (?, ?)', undef, @$_)
+    for ['Ann', 'Leeds'], ['Bo', 'York'];
+$dbh->disconnect;
+
+my @orders = (
+    {number => 101, customer => 1},
+    {number => 102, customer => 2},
+    {number => 103, customer => 1},
+    {number => 104, customer => 1},
+);
+
+my $pipeline = Ekorn::Pipeline->new(
+    once_per(
+        sub ($order) { $order->{customer} },
+        2,
+        'My::Customers::details',
+        init      => 'My::Customers::connect_to',
+        init_args => [$dsn],
+        done      => 'My::Customers::disconnect',
+        join      => sub ($order, $customer) {
+            "order $order->{number}: $customer->{name}, $customer->{city}";
+        },
+    ),
+);
+
+my $started = time;
+say for $pipeline->(@orders);
+# order 101: Ann, Leeds
+# order 102: Bo, York
+# order 103: Ann, Leeds
+# order 104: Ann, Leeds
+printf "took %.0f s\n", time - $started;    # took 1 s
+```
+
+**How it works**
+
+This is [chapter 3's](#run-slow-queries-side-by-side-each-worker-connecting-for-itself)
+way of connecting, with `once_per`'s way of looking up. `init`,
+`init_args` and `done` work for `once_per` just as for `in_workers`:
+each worker connects as it starts, and disconnects as it leaves.
+
+Four orders, two customers: two queries, side by side, so one second.
+`details` gives back the row as a hash, which crosses back to the
+program, where `join` puts it with each order.
+
+**What can go wrong**
+
+The answer, like a value, must be something that can cross: give back
+a hash or the columns you need, never a statement handle, and not a
+DBIx::Squirrel row object, as
+[Send rows as hashes, not objects](#send-rows-as-hashes-not-objects)
+explains.
+
+**Where next**
+
+Chapter 5 shows Ekorn's own parts around the stages.
