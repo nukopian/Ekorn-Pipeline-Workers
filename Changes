@@ -2,6 +2,12 @@ Revision history for Ekorn-Pipeline-Workers
 
 Unreleased
 
+    B, a core module, is listed among the requirements.
+
+    - cpanfile lists B, which the check of a function's module uses
+      (Ekorn-Pipeline 2026-0065, D21), beside the other core modules it
+      lists.
+
 v0.1.0 2026-11-29
 
     Stages that run each value in a worker process, with a user guide

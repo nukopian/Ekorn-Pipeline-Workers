@@ -1,4 +1,5 @@
 requires 'perl', '5.036';
+requires 'B';
 requires 'Carp';
 requires 'Exporter';
 requires 'IO::Select';
