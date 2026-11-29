@@ -66,6 +66,23 @@ subtest
         'something else';
     };
 
+subtest 'a module that won\'t load says why' => sub {
+    like dies { in_workers(2, 'No::Such::module') },
+        qr( \A Expected\ the\ function's\ module,\ No::Such,\ to\ load:\ Can't\ locate\ No/Such\.pm\ in\ \@INC )x,
+        'one not found';
+    my $broken = "$dir/broken";
+    mkdir $broken or die "Can't make $broken: $!";
+    open my $fh, '>', "$broken/Broken.pm"
+        or die "Can't write $broken/Broken.pm: $!";
+    print { $fh }
+        "package Broken;\nuse v5.36;\n\nsub f (\$x) { return \$x + }\n\n1;\n";
+    close $fh;
+    local @INC = ($broken, @INC);
+    like dies { in_workers(2, 'Work::same', init => 'Broken::f') },
+        qr( \A Expected\ init's\ module,\ Broken,\ to\ load:\ syntax\ error\ at\ \S+Broken\.pm\ line\ 4 )x,
+        'one that doesn\'t compile';
+};
+
 subtest 'a code reference to a named sub, as its name' => sub {
     is [Ekorn::Pipeline->new(in_workers(3, \&Work::times_ten))->(1 .. 6)],
         [10, 20, 30, 40, 50, 60],

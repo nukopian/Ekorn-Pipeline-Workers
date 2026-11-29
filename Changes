@@ -23,3 +23,5 @@ Unreleased
     - The messages call the function "the function", count values from
       1, and leave out Storable's own file and line (Ekorn-Pipeline
       2026-0065, D14 and D15).
+    - A module that won't load says why, with Perl's reason, rather than
+      that there's no function (Ekorn-Pipeline 2026-0064, D9).

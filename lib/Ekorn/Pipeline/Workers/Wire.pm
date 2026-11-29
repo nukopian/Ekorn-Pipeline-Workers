@@ -15,17 +15,19 @@ our @EXPORT_OK = qw(write_frame read_frame resolve unplaced);
 # A message without the places Perl added to it: Storable's own file
 # and line, and the pool's, say nothing a caller can act on.
 sub unplaced ($message) {
-    return $message =~ s( (?: ,?\ at\ .+?\ line\ \d+ )+ \.? \n? \z )()xsr;
+    return $message =~ s( (?: ,?\ at\ \S+\ line\ \d+ )+ \.? \n? \z )()xsr;
 }
 
 
 # The code a name gives, loading its module if it must; undef if none.
+# A module that won't load dies with Perl's reason, less its place, so
+# a caller learns why, not only that there's no function.
 sub resolve ($name) {
     my($module) = $name =~ m( \A (.+) :: \w+ \z )x;
     no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
     unless (defined &{ $name }) {
         (my $file = "$module.pm") =~ s( :: )(/)gx;
-        eval { require $file; 1 } or return undef;    ## no critic (Subroutines::ProhibitExplicitReturnUndef)
+        eval { require $file; 1 } or die unplaced($@) . "\n";
     }
     return defined &{ $name } ? \&{ $name } : undef;
 }
@@ -95,7 +97,7 @@ The next frame, or undef once the socket's closed.
     my $code = resolve('Module::function');
 
 The code the name names, loading its module if it must; undef if
-there's none.
+there's none. If the module won't load, it dies with Perl's reason.
 
 =head2 unplaced
 

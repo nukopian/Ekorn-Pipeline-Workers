@@ -59,7 +59,7 @@ subtest 'every stage\'s arguments' => sub {
         qr( Expected\ init_args\ to\ be\ an\ array\ reference )x,
         'init_args not a list';
     like dies { in_workers(2, 'No::Such::Module::fn') },
-        qr( there's\ no\ No::Such::Module::fn )x,
+        qr( Expected\ the\ function's\ module,\ No::Such::Module,\ to\ load:\ Can't\ locate )x,
         'a name whose module won\'t load';
     like dies { in_workers(2, 'not_a_name') },
         qr( Expected\ the\ function\ to\ be\ given\ by\ name )x,

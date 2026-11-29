@@ -95,7 +95,12 @@ sub _check_name ($part, $given) {
     croak "Expected $part to be given by name, as 'Module::function', "
         . 'or as a code reference to one: a worker is a new perl, which a closure in this one can\'t reach'
         if ref $name || !defined $name || $name !~ m( \A \w+ (?: :: \w+ )+ \z )x;
-    resolve($name) // croak "Expected $part to exist, but there's no $name";
+    my($module) = $name =~ m( \A (.+) :: \w+ \z )x;
+    my $code = eval { resolve($name) };
+    chomp(my $why = $@);
+    croak "Expected ${part}'s module, $module, to load: $why"
+        unless defined $code || $why eq '';
+    croak "Expected $part to exist, but there's no $name" unless $code;
     return $name;
 }
 
@@ -510,6 +515,12 @@ It was neither a name nor a code reference.
 =item Expected %s to exist, but there's no %s
 
 Its module loaded, or was already, without the function.
+
+=item Expected %s's module, %s, to load: %s
+
+The module wouldn't load, for the reason Perl gave: not found in
+C<@INC>, say, or not compiling. The program loads it too, as the stage
+is made, to check the name.
 
 =item Expected init_args to be an array reference
 
