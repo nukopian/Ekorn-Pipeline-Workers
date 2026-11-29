@@ -1,5 +1,11 @@
 =encoding utf8
 
+=begin markdown
+
+[![CPAN](https://img.shields.io/cpan/v/Ekorn-Pipeline-Workers)](https://metacpan.org/release/Ekorn-Pipeline-Workers) [![Kwalitee](https://cpants.cpanauthors.org/dist/Ekorn-Pipeline-Workers.svg)](https://cpants.cpanauthors.org/dist/Ekorn-Pipeline-Workers)
+
+=end markdown
+
 =head1 Ekorn-Pipeline-Workers
 
 Stages for L<Ekorn::Pipeline> that run each value in a worker process:

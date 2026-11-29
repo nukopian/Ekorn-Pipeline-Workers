@@ -1,4 +1,6 @@
 [![Actions Status](https://github.com/nukopian/Ekorn-Pipeline-Workers/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/nukopian/Ekorn-Pipeline-Workers/actions?workflow=test)
+[![CPAN](https://img.shields.io/cpan/v/Ekorn-Pipeline-Workers)](https://metacpan.org/release/Ekorn-Pipeline-Workers) [![Kwalitee](https://cpants.cpanauthors.org/dist/Ekorn-Pipeline-Workers.svg)](https://cpants.cpanauthors.org/dist/Ekorn-Pipeline-Workers)
+
 # Ekorn-Pipeline-Workers
 
 Stages for [Ekorn::Pipeline](https://metacpan.org/pod/Ekorn%3A%3APipeline) that run each value in a worker process:
