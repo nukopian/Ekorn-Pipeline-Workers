@@ -21,8 +21,27 @@ sub make ($path) { ...; return "$path.thumb.png" }
 use Ekorn::Pipeline;
 use Ekorn::Pipeline::Workers qw(in_workers);
 
-my @thumbs = Ekorn::Pipeline->new(in_workers(8, 'My::Thumbs::make'))->(@paths);
+my @paths  = glob 'photos/*.jpg';
+my @thumbs = Ekorn::Pipeline->new(
+    in_workers(8, 'My::Thumbs::make'),
+)->(@paths);
 ```
+
+## This, Futures, or neither?
+
+Ekorn::Pipeline has two distributions for doing many things at once.
+Which fits depends on what each value's work waits for:
+
+- **Waiting on I/O a library can do asynchronously,** giving
+Futures or promises, as [Mojo::UserAgent](https://metacpan.org/pod/Mojo%3A%3AUserAgent) and [IO::Async](https://metacpan.org/pod/IO%3A%3AAsync) do:
+[Ekorn::Pipeline::Futures](https://metacpan.org/pod/Ekorn%3A%3APipeline%3A%3AFutures). One process waits on many requests at
+once.
+- **Work that blocks,** as the DBI's does, or a module's with only
+a synchronous interface; or **work for the CPU**: this one. Each value's
+work runs in a worker, a perl of its own, so it's a function in a
+module.
+- **Neither,** as each value's work takes microseconds: an
+ordinary stage.
 
 ## What it does
 
@@ -46,17 +65,20 @@ error naming the value it had; a stop after it ends the workers.
 
 ## What it isn't for
 
-Starting a perl isn't free: tens of milliseconds a worker on Unix, and
-more on Windows. So these stages pay for work of milliseconds a value
-over many values, not for short runs. For I/O that a library can do
-asynchronously, pages, REST calls and asynchronous drivers, see
-Ekorn-Pipeline-Futures, which keeps many in flight in one process.
+Starting a perl isn't free: about 13 milliseconds a worker on macOS,
+and a quarter to half a second for 4 workers on Windows. So these
+stages pay for work of milliseconds a value over many values, not for
+short runs.
 
 ## Documentation
 
-[Ekorn::Pipeline::Workers](https://metacpan.org/pod/Ekorn%3A%3APipeline%3A%3AWorkers) has the rest: the options, when workers
-start and end, what happens on a failure or a stop, and the
-diagnostics.
+[Ekorn::Pipeline::Workers::Manual::HowTo](https://metacpan.org/pod/Ekorn%3A%3APipeline%3A%3AWorkers%3A%3AManual%3A%3AHowTo), the user guide, is the
+place to start: recipes, each a whole program and the module it uses,
+tested as it stands on Linux, macOS and Windows.
+[Ekorn::Pipeline::Workers::Manual::Reference](https://metacpan.org/pod/Ekorn%3A%3APipeline%3A%3AWorkers%3A%3AManual%3A%3AReference) says what the stages
+promise, at length, each promise linked to the recipes that show it.
+[Ekorn::Pipeline::Workers](https://metacpan.org/pod/Ekorn%3A%3APipeline%3A%3AWorkers) says the same briefly, and is the
+authority where they differ.
 
 ## Installing
 
