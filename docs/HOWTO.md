@@ -57,6 +57,7 @@ Which one fits depends on what each value's work waits for:
 - [9. Building on it](#9-building-on-it)
 - [10. Whole problems, start to finish](#10-whole-problems-start-to-finish)
 - [11. Limits, and every message explained](#11-limits-and-every-message-explained)
+- [12. Questions you may have](#12-questions-you-may-have)
 
 ## Before you start: workers, modules and copies
 
@@ -5280,4 +5281,113 @@ has these messages under DIAGNOSTICS.
 
 **Where next**
 
-Chapter 12 answers questions you may have.
+[Chapter 12](#12-questions-you-may-have) answers questions you may
+have.
+
+## 12. Questions you may have
+
+### How fast is it?
+
+Starting the workers costs about 13 milliseconds each on a Mac, and a
+quarter to half a second for four on Windows, once a run. Then each
+value costs about 32 microseconds on a Mac, on top of its work, to
+cross to a worker and back. So work of milliseconds a value, over many
+values, gains nearly all the workers can give;
+[chapter 7](#7-what-starting-workers-costs) measures it on yours.
+
+### How much does it hold in memory?
+
+Each worker is a perl, with what its module loads: a few megabytes or
+more each. In your program, `in_workers` holds at most its window of
+values and their results, by default twice as many as it has workers,
+and takes a new value from its source only when it has room.
+`once_per` keeps every key's answer for the run, and holds up to 1,000
+values waiting for answers, as `hold` sets.
+
+### Does it use `fork`, threads or MCE?
+
+No threads and no MCE. Each worker is a new perl: on Linux and macOS,
+`fork` then, at once, `exec` of a new perl, so nothing of your program
+is kept; on Windows, a new process. Each talks to your program over a
+connection of its own on 127.0.0.1, your own computer, and values
+cross by Storable, which comes with Perl.
+
+That's why it behaves the same everywhere, and why the rules are what
+they are: [A worker is a new perl, not a copy of yours](#a-worker-is-a-new-perl-not-a-copy-of-yours).
+
+### Should I use this, Ekorn::Pipeline::Futures, or neither?
+
+- **Use Ekorn::Pipeline::Workers** when the work blocks, as the DBI
+  does, or a module with only a blocking interface, or keeps the CPU
+  busy, as counting or compressing does.
+- **Use Ekorn::Pipeline::Futures** when the work waits on I/O a
+  library can wait on asynchronously, giving Futures or promises: web
+  requests through Mojo::UserAgent, anything on IO::Async.
+- **Use neither, an ordinary stage,** when each value's work takes
+  microseconds.
+
+[One problem, three ways](#one-problem-three-ways-an-ordinary-stage-futures-and-workers)
+shows all three, timed, and
+[Futures feeding Workers](#fetch-then-compute-futures-feeding-workers)
+uses both in one pipeline.
+
+### Does it work on Windows?
+
+Yes. Every recipe in this guide runs on Windows, with Strawberry Perl,
+on every change, as well as on Linux and macOS. The rules are the same
+on all three; only starting the workers is slower on Windows.
+
+### Does it need anything else installed?
+
+No. Ekorn::Pipeline::Workers needs only Ekorn::Pipeline, and modules
+that come with Perl. What your functions use, such as DBIx::Squirrel,
+is yours to install, as each recipe's "You'll need" says.
+
+### Can my function use modules from CPAN?
+
+Yes. A worker loads your module, and your module loads what it likes.
+Workers look for modules where your program does, so anything your
+program can load, a worker can too.
+
+### Is it safe with my database handles?
+
+Yes. No worker gets a copy of your program's handle, so none can close
+it, or use it at the same time as your program. Each worker connects
+for itself, in `init`, as
+[chapter 3](#run-slow-queries-side-by-side-each-worker-connecting-for-itself)
+shows, and your program's handle works as before, during the run and
+after.
+
+### Can workers stay up between runs?
+
+No. Each run starts its own, at its first value, and ends them with it,
+so nothing one run left in a worker can surprise the next. Give a
+pipeline all its values in one run, or push them through a feed, as
+[chapter 7](#run-once-over-many-values-not-once-a-value) and
+[chapter 9](#feed-values-in-as-they-arrive) show.
+
+### Can I use it in a web app?
+
+In the app's scripts and jobs, yes. In a request's handler, think
+twice: a run starts its workers, and holds that request until every
+value is done, so each request would pay for starting workers. Hand such
+work to a job that runs on its own, and let the handler answer at once.
+
+### Who can talk to the workers?
+
+Each worker connects to your program on 127.0.0.1, so only programs on
+the same computer can reach it, and gives a token the program made for
+it, so a stray connection isn't taken for a worker. The token isn't a
+secret from other users on that computer, so don't send workers
+anything you'd keep from them.
+
+### Where can I read more?
+
+- The module's own documentation, Ekorn::Pipeline::Workers, has the
+  rules for each stage and option, what happens on a failure or a
+  stop, and every message.
+- Ekorn::Pipeline's guide, Ekorn::Pipeline::Manual::HowTo, covers
+  everything around the stages: sources, stages, sinks, and functions
+  that take stages.
+- Ekorn::Pipeline::Futures' guide, Ekorn::Pipeline::Futures::Manual::HowTo,
+  covers the other kind of waiting.
