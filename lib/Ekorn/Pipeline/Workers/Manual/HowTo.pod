@@ -63,6 +63,319 @@ for work that takes longer.
 
 =back
 
+=head1 Contents
+
+=over 4
+
+=item *
+
+L<Is this the guide you need?|/"Is this the guide you need?">
+
+=item *
+
+L<Before you start: workers, modules and copies|/"Before you start: workers, modules and copies">
+
+=item *
+
+L<1. First steps|/"1. First steps">
+
+=back
+
+=head1 Before you start: workers, modules and copies
+
+These three short recipes show the ideas the rest of the guide is
+built on.
+
+Used workers before, with Parallel::ForkManager or MCE? These workers
+aren't like those. Read the second recipe,
+L<A worker is a new perl, not a copy of yours|/"A worker is a new perl, not a copy of yours">,
+then skip to L<chapter 1|/"1. First steps">.
+
+Every recipe in this guide is a program and a module. To run one:
+
+=over 4
+
+=item 1.
+
+Make a folder for it, with a folder C<lib> inside.
+
+=item 2.
+
+Save the module in C<lib>, where the recipe says.
+
+=item 3.
+
+Save the program in the recipe's folder, beside C<lib>, and run it.
+
+=back
+
+=head2 A worker is another process
+
+B<The problem>
+
+You'd like to see that the work really happens somewhere else, and
+not in your program.
+
+B<You'll need>
+
+Ekorn::Pipeline::Workers:
+
+    cpanm Ekorn::Pipeline::Workers
+
+B<The program>
+
+Save this module as C<lib/My/Where.pm>:
+
+    package My::Where;
+    use v5.36;
+
+    # Give back the number of the process the work was done in. Perl keeps
+    # it in $$. The nap gives the other workers time to take a value too.
+    sub process_of ($value) {
+        sleep 0.2;
+        return $$;
+    }
+
+    1;
+
+Then save this program as C<where.pl>, beside C<lib>, and run it with
+C<perl where.pl>:
+
+    use v5.36;
+    use FindBin;
+    use lib "$FindBin::Bin/lib";
+    use Ekorn::Pipeline;
+    use Ekorn::Pipeline::Workers qw(in_workers);
+
+    my $pipeline = Ekorn::Pipeline->new(
+        in_workers(3, 'My::Where::process_of'),
+    );
+
+    my @processes = $pipeline->(qw(Abba Blur Cream));
+    my %different = map { $_ => 1 } @processes;
+
+    say scalar(@processes), ' values, done in ', scalar(keys %different), ' processes';
+    # 3 values, done in 3 processes
+    say 'none of them the program: ', ($different{$$} ? 'no' : 'yes');
+    # none of them the program: yes
+
+B<How it works>
+
+Every running program is a I<process>, with a number of its own, which
+Perl keeps in C<$$>. C<process_of> gives back the number of the process
+it ran in.
+
+C<in_workers(3, ...)> starts three workers, each a process of its own,
+and sends each one a name. So the three names come back with three
+different numbers, and none of them is the program's own.
+
+A process has its own memory. Nothing one process does to its
+variables changes another's. That's what lets workers run side by
+side safely, and it's why the next recipes look the way they do.
+
+B<What can go wrong>
+
+Nothing here, but the work happening elsewhere is what every later
+mistake comes from: the worker can't see your program's variables, and
+what it's given is a copy.
+
+B<Where next>
+
+L<A worker is a new perl, not a copy of yours|/"A worker is a new perl, not a copy of yours">.
+
+=head2 A worker is a new perl, not a copy of yours
+
+B<The problem>
+
+Your function needs a setting. You'd like to set it in your program,
+and have the workers use it.
+
+B<You'll need>
+
+Ekorn::Pipeline::Workers, as before.
+
+B<The program>
+
+Save this module as C<lib/My/Greeting.pm>:
+
+    package My::Greeting;
+    use v5.36;
+
+    # A setting, with the value it has when the module is loaded.
+    our $WORD = 'hello';
+
+    sub greet ($name) {
+        return "$WORD, $name";
+    }
+
+    1;
+
+Then save this program as C<greet.pl>, beside C<lib>:
+
+    use v5.36;
+    use FindBin;
+    use lib "$FindBin::Bin/lib";
+    use Ekorn::Pipeline;
+    use Ekorn::Pipeline::Workers qw(in_workers);
+    use My::Greeting;
+
+    # Change the setting, in this program.
+    $My::Greeting::WORD = 'goodbye';
+
+    say My::Greeting::greet('Abba');    # goodbye, Abba
+
+    my $pipeline = Ekorn::Pipeline->new(
+        in_workers(2, 'My::Greeting::greet'),
+    );
+    say for $pipeline->(qw(Abba Blur));
+    # hello, Abba
+    # hello, Blur
+
+B<How it works>
+
+Called in the program, C<greet> sees the setting the program changed:
+"goodbye". In the workers, it says "hello".
+
+That's because each worker is a new perl, started from nothing. It
+loads C<My::Greeting> for itself, so C<$WORD> is what the module sets as
+it loads. What your program did after loading it happened in your
+program's memory, which no worker can see.
+
+Tools such as Parallel::ForkManager and MCE make each worker a I<copy>
+of your program, taken as it runs, with all its variables. These
+workers aren't copies, on any system. Copies don't work on Windows,
+where a copy of a program tears down what the program holds as it
+leaves, such as a database connection. A new perl inherits nothing, so
+it can't harm what your program holds, and it behaves the same on
+Windows, Linux and macOS.
+
+So the rules for these stages all come from one fact: a worker knows
+only what it loads and what it's sent.
+
+=over 4
+
+=item *
+
+The work is a function in a module, which a worker can load, never a
+block of code inside your program.
+
+=item *
+
+A setting a function needs is sent to it, as
+chapter 2 shows, not set in the program.
+
+=item *
+
+Anything the work needs open, such as a database connection, is
+opened by the worker itself, as chapter 2 shows too.
+
+=back
+
+B<What can go wrong>
+
+Handing the stage a block of code, as you would to C<map>, is the
+mistake to expect. A worker can't reach code inside your program, so
+the stage refuses it as it's made:
+
+    use v5.36;
+    use Ekorn::Pipeline::Workers qw(in_workers);
+
+    # A mistake: a block of code, which no worker can reach.
+    eval { in_workers(2, sub ($name) { "hello, $name" }) };
+    print $@;    # Expected the function to be a named sub in a module, not an anonymous one: a worker is a new perl, which it can't reach at ...
+
+The fix is to move the code into a function in a module, as
+C<My::Greeting> does, and name it.
+
+B<Where next>
+
+L<What a worker is given is a copy|/"What a worker is given is a copy">.
+
+=head2 What a worker is given is a copy
+
+B<The problem>
+
+Your function changes the value it's given. You'd like to know whether
+your program sees the change.
+
+B<You'll need>
+
+Ekorn::Pipeline::Workers, as before.
+
+B<The program>
+
+Save this module as C<lib/My/Album.pm>:
+
+    package My::Album;
+    use v5.36;
+
+    # Add the decade to an album, and give the album back.
+    sub add_decade ($album) {
+        $album->{decade} = 10 * int($album->{year} / 10) . 's';
+        return $album;
+    }
+
+    1;
+
+Then save this program as C<copy.pl>, beside C<lib>:
+
+    use v5.36;
+    use FindBin;
+    use lib "$FindBin::Bin/lib";
+    use Ekorn::Pipeline;
+    use Ekorn::Pipeline::Workers qw(in_workers);
+
+    my $album = {title => 'Parklife', year => 1994};
+
+    my $pipeline = Ekorn::Pipeline->new(
+        in_workers(2, 'My::Album::add_decade'),
+    );
+    my($result) = $pipeline->($album);
+
+    say "the result: $result->{title}, $result->{decade}";    # the result: Parklife, 1990s
+    say 'the album: ', join ', ', sort keys %$album;           # the album: title, year
+
+B<How it works>
+
+To send the album to a worker, the stage turns it into bytes, with
+Storable, which comes with Perl, and the worker turns the bytes back
+into a hash of its own. That's a copy. The worker adds C<decade> to its
+copy, and sends that back the same way, as a copy again.
+
+So the result has the decade, and your program's own C<$album> is just
+as it was. Use what the stage gives back, never what you sent.
+
+B<What can go wrong>
+
+Only what Storable can turn into bytes can go: numbers, strings, and
+arrays, hashes and objects made of them. A code reference, an open
+file or a database handle can't. Sending one fails, and says which
+value it was:
+
+    use v5.36;
+    use FindBin;
+    use lib "$FindBin::Bin/lib";
+    use Ekorn::Pipeline;
+    use Ekorn::Pipeline::Workers qw(in_workers);
+
+    # A mistake: an album holding a code reference, which can't be copied.
+    my $album = {title => 'Parklife', year => 1994, rate => sub {5}};
+
+    my $pipeline = Ekorn::Pipeline->new(
+        in_workers(2, 'My::Album::add_decade'),
+    );
+    eval { $pipeline->($album) };
+    print $@;
+    # Pipeline stage #1 failed at ...
+    #     in_workers can't send value #1 to a worker: Can't store CODE items at ...
+
+The fix is to send plain data: the album's title and year. Whatever the
+worker needs beyond that, it loads or opens itself.
+
+B<Where next>
+
+L<Chapter 1|/"1. First steps"> puts workers to work.
+
 =head1 1. First steps
 
 These recipes show what the stages do, with C<sleep> standing in for
@@ -75,6 +388,30 @@ second.
 =item *
 
 L<Run three slow jobs at once|/"Run three slow jobs at once">
+
+=item *
+
+L<See the time it saves|/"See the time it saves">
+
+=item *
+
+L<Choose how many workers|/"Choose how many workers">
+
+=item *
+
+L<Get the results in the order the values came|/"Get the results in the order the values came">
+
+=item *
+
+L<Get each result as soon as it's ready|/"Get each result as soon as it's ready">
+
+=item *
+
+L<Give several results, or none|/"Give several results, or none">
+
+=item *
+
+L<Name the function with a code reference|/"Name the function with a code reference">
 
 =back
 
@@ -181,7 +518,482 @@ CPAN is, you don't need them.
 
 B<Where next>
 
-Chapter 2 measures the time it saves.
+L<See the time it saves|/"See the time it saves"> measures the
+difference.
+
+=head2 See the time it saves
+
+B<The problem>
+
+You'd like to see what the workers save, and what they cost, before
+you use them.
+
+B<You'll need>
+
+Ekorn::Pipeline::Workers, as before.
+
+B<The program>
+
+Save this module as C<lib/My/Slow.pm>:
+
+    package My::Slow;
+    use v5.36;
+
+    # A look-up that takes one second.
+    sub look_up ($name) {
+        sleep 1;
+        return "found $name";
+    }
+
+    1;
+
+Then save this program as C<timed.pl>, beside C<lib>:
+
+    use v5.36;
+    use FindBin;
+    use lib "$FindBin::Bin/lib";
+    use Time::HiRes qw(time);
+    use Ekorn::Pipeline;
+    use Ekorn::Pipeline::Workers qw(in_workers);
+
+    my @names = qw(Abba Blur Cream Doves);
+
+    for my $workers (1, 4) {
+        my $pipeline = Ekorn::Pipeline->new(
+            in_workers($workers, 'My::Slow::look_up'),
+        );
+        my $started = time;
+        my @found   = $pipeline->(@names);
+        printf "%d workers took %.0f s\n", $workers, time - $started;
+    }
+    # 1 workers took 4 s
+    # 4 workers took 1 s
+
+B<How it works>
+
+With one worker, the four look-ups run one after another, as they
+would without workers: four seconds. With four, they run side by side,
+and the four seconds of waiting take one.
+
+Each run starts its own workers, as its first value arrives, and ends
+them as it finishes. Starting a worker means starting a perl, which
+takes about 13 milliseconds on macOS, and longer on Windows, where four
+take a quarter to half a second. So the second run's one second is a
+little more than one, which rounding hides.
+
+That's the trade the stages make. They pay off when each value's work
+takes far longer than starting a perl, as a second does. They don't
+pay off when it takes microseconds: then the workers' start is all
+you'd measure, and an ordinary stage is faster.
+Chapter 7, what starting workers costs, has the
+numbers.
+
+B<What can go wrong>
+
+A run of one value gains nothing from many workers: one value keeps
+one worker busy, and the rest start for nothing. The stages are for
+many values.
+
+B<Where next>
+
+L<Choose how many workers|/"Choose how many workers">.
+
+=head2 Choose how many workers
+
+B<The problem>
+
+You have more values than you'd like workers. You'd like to know what
+happens to the rest, and how many workers to ask for.
+
+B<You'll need>
+
+Ekorn::Pipeline::Workers, as before.
+
+B<The program>
+
+Save this module as C<lib/My/Slow.pm>:
+
+    package My::Slow;
+    use v5.36;
+
+    # A look-up that takes one second.
+    sub look_up ($name) {
+        sleep 1;
+        return "found $name";
+    }
+
+    1;
+
+Then save this program as C<how-many.pl>, beside C<lib>:
+
+    use v5.36;
+    use FindBin;
+    use lib "$FindBin::Bin/lib";
+    use Time::HiRes qw(time);
+    use Ekorn::Pipeline;
+    use Ekorn::Pipeline::Workers qw(in_workers);
+
+    my $pipeline = Ekorn::Pipeline->new(
+        in_workers(2, 'My::Slow::look_up'),
+    );
+
+    my $started = time;
+    my @found   = $pipeline->(qw(Abba Blur Cream Doves));
+    printf "%d found in %.0f s\n", scalar @found, time - $started;    # 4 found in 2 s
+
+B<How it works>
+
+C<in_workers(2, ...)> starts two workers, and no more. The first two
+names go to them at once. Each of the others waits for a worker to be
+free, and goes to the first one that is. So four one-second look-ups,
+two at a time, take two seconds.
+
+How many to ask for depends on what the work waits for:
+
+=over 4
+
+=item *
+
+B<Waiting on something else,> such as a database server or a slow
+disk: more workers than your computer has cores is fine, as most of
+them are waiting. Ask for as many as what they wait on can bear: a
+database takes only so many connections at once.
+
+=item *
+
+B<Keeping the CPU busy,> such as compressing files: about as many as
+your computer has cores. More can't run at once, so they only add
+their starting.
+
+=back
+
+Each worker is a whole perl, with its own memory, a few megabytes or
+more, with what its module loads. Dozens are fine. Thousands aren't.
+
+B<What can go wrong>
+
+The number must be a whole number, 1 or more. Anything else stops the
+program as the stage is made:
+
+    use v5.36;
+    use Ekorn::Pipeline::Workers qw(in_workers);
+
+    eval { in_workers(0, 'My::Slow::look_up') };
+    print $@;    # Expected a number of workers of 1 or more at ...
+
+B<Where next>
+
+L<Get the results in the order the values came|/"Get the results in the order the values came">.
+
+=head2 Get the results in the order the values came
+
+B<The problem>
+
+Some values take longer than others. You'd like the results in the
+order the values came, whichever finishes first.
+
+B<You'll need>
+
+Ekorn::Pipeline::Workers, as before.
+
+B<The program>
+
+Save this module as C<lib/My/Uneven.pm>:
+
+    package My::Uneven;
+    use v5.36;
+
+    # Abba takes longest, Blur the least.
+    my %seconds = (Abba => 1, Blur => 0.2, Cream => 0.5);
+
+    sub look_up ($name) {
+        sleep $seconds{$name};
+        return "found $name";
+    }
+
+    1;
+
+Then save this program as C<in-order.pl>, beside C<lib>:
+
+    use v5.36;
+    use FindBin;
+    use lib "$FindBin::Bin/lib";
+    use Ekorn::Pipeline;
+    use Ekorn::Pipeline::Workers qw(in_workers);
+
+    my $pipeline = Ekorn::Pipeline->new(
+        in_workers(3, 'My::Uneven::look_up'),
+    );
+
+    say for $pipeline->(qw(Abba Blur Cream));
+    # found Abba
+    # found Blur
+    # found Cream
+
+B<How it works>
+
+C<sleep> here takes fractions of a second, as Perl's own C<sleep> doesn't:
+recent Perls give Time::HiRes's C<sleep> in its place, under
+C<use v5.36>.
+
+Blur's worker finishes first, then Cream's, then Abba's. C<in_workers>
+holds Blur's and Cream's results back until Abba's is in, and passes
+all three on in the order the names came. That's what you want when
+the order means something, such as the lines of a report.
+
+The stage holds back only so much. By default, it sends at most twice
+as many values as it has workers before it waits for the oldest to
+finish, so one slow value can't make it hold everything else.
+
+B<What can go wrong>
+
+Holding back means one slow value holds up everything after it, even
+the results that are ready. If the order doesn't matter, take each as
+it's ready, as the next recipe does.
+
+B<Where next>
+
+L<Get each result as soon as it's ready|/"Get each result as soon as it's ready">.
+
+=head2 Get each result as soon as it's ready
+
+B<The problem>
+
+The order doesn't matter to you. You'd like each result as soon as
+it's ready, so a slow value doesn't hold up the rest.
+
+B<You'll need>
+
+Ekorn::Pipeline::Workers, as before.
+
+B<The program>
+
+Save this module as C<lib/My/Uneven.pm>:
+
+    package My::Uneven;
+    use v5.36;
+
+    # Abba takes longest, Blur the least.
+    my %seconds = (Abba => 1, Blur => 0.2, Cream => 0.5);
+
+    sub look_up ($name) {
+        sleep $seconds{$name};
+        return "found $name";
+    }
+
+    1;
+
+Then save this program as C<as-ready.pl>, beside C<lib>:
+
+    use v5.36;
+    use FindBin;
+    use lib "$FindBin::Bin/lib";
+    use Ekorn::Pipeline;
+    use Ekorn::Pipeline::Workers qw(in_workers_as_ready);
+
+    my $pipeline = Ekorn::Pipeline->new(
+        in_workers_as_ready(3, 'My::Uneven::look_up'),
+    );
+
+    say for $pipeline->(qw(Abba Blur Cream));
+    # found Blur
+    # found Cream
+    # found Abba
+
+B<How it works>
+
+C<in_workers_as_ready> is C<in_workers>, except that it passes each
+result on as soon as its worker sends it back. Blur's is first, after
+a fifth of a second, then Cream's, then Abba's.
+
+It doesn't stop at the first result: every value's results are passed
+on, each as it's ready. Only the order changes.
+
+B<What can go wrong>
+
+The order now depends on timing, so it can change from one run to the
+next. When you need to know which value a result came from, put it in
+the result, as C<look_up> does with the name, or ask Ekorn, as
+chapter 5 shows.
+
+B<Where next>
+
+L<Give several results, or none|/"Give several results, or none">.
+
+=head2 Give several results, or none
+
+B<The problem>
+
+For some values there's nothing to give, and for others there are
+several things. You'd like the function to say so.
+
+B<You'll need>
+
+Ekorn::Pipeline::Workers, as before.
+
+B<The program>
+
+Save this module as C<lib/My/Tracks.pm>:
+
+    package My::Tracks;
+    use v5.36;
+
+    my %tracks = (
+        Abba => ['Waterloo', 'Dancing Queen'],
+        Blur => ['Parklife'],
+    );
+
+    # Give each of an artist's tracks, or nothing for one we don't know.
+    sub tracks_of ($artist) {
+        return @{ $tracks{$artist} // [] };
+    }
+
+    1;
+
+Then save this program as C<tracks.pl>, beside C<lib>:
+
+    use v5.36;
+    use FindBin;
+    use lib "$FindBin::Bin/lib";
+    use Ekorn::Pipeline;
+    use Ekorn::Pipeline::Workers qw(in_workers);
+
+    my $pipeline = Ekorn::Pipeline->new(
+        in_workers(2, 'My::Tracks::tracks_of'),
+    );
+
+    say for $pipeline->(qw(Abba Cream Blur));
+    # Waterloo
+    # Dancing Queen
+    # Parklife
+
+B<How it works>
+
+The function runs in a worker, but it returns as any Ekorn stage does:
+nothing, to drop the value; one result, to pass it on; or several,
+each passed on in its turn. Cream has no tracks, so it gives nothing,
+and Abba gives two.
+
+The results stay in the order the values came, as before: both of
+Abba's, then Blur's.
+
+B<What can go wrong>
+
+What the function returns crosses back as a copy, as the value did, so
+the same limits hold: return plain data, never an open file or a code
+reference. To see what happens if you do, save this as
+C<lib/My/Tracks.pm>, in place of the module above:
+
+    package My::Tracks;
+    use v5.36;
+
+    # A mistake: a filehandle, here the worker's own input, which can't
+    # cross back.
+    sub handle_of ($artist) {
+        return \*STDIN;
+    }
+
+    1;
+
+Then run this. The result can't cross, and the message names the
+value:
+
+    use v5.36;
+    use FindBin;
+    use lib "$FindBin::Bin/lib";
+    use Ekorn::Pipeline;
+    use Ekorn::Pipeline::Workers qw(in_workers);
+
+    my $pipeline = Ekorn::Pipeline->new(
+        in_workers(2, 'My::Tracks::handle_of'),
+    );
+    eval { $pipeline->('Abba') };
+    print $@;
+    # Pipeline stage #1 failed at ...
+    #     in_workers can't send back the results of value #1: Can't store GLOB items
+
+The fix is to give back what a file holds, such as its lines, rather
+than the file.
+
+B<Where next>
+
+L<Name the function with a code reference|/"Name the function with a code reference">.
+
+=head2 Name the function with a code reference
+
+B<The problem>
+
+You'd rather name the function as you would for any other code, as
+C<\&My::Slow::look_up>, than as a string.
+
+B<You'll need>
+
+Ekorn::Pipeline::Workers, as before.
+
+B<The program>
+
+Save this module as C<lib/My/Slow.pm>:
+
+    package My::Slow;
+    use v5.36;
+
+    # A look-up that takes one second.
+    sub look_up ($name) {
+        sleep 1;
+        return "found $name";
+    }
+
+    1;
+
+Then save this program as C<reference.pl>, beside C<lib>:
+
+    use v5.36;
+    use FindBin;
+    use lib "$FindBin::Bin/lib";
+    use Ekorn::Pipeline;
+    use Ekorn::Pipeline::Workers qw(in_workers);
+    use My::Slow ();
+
+    my $pipeline = Ekorn::Pipeline->new(
+        in_workers(3, \&My::Slow::look_up),
+    );
+
+    say for $pipeline->(qw(Abba Blur Cream));
+    # found Abba
+    # found Blur
+    # found Cream
+
+B<How it works>
+
+C<\&My::Slow::look_up> is a reference to the function. The stage asks
+Perl for its name, C<My::Slow::look_up>, and sends the workers the
+name, as before: a worker can't be sent the code itself. So the two
+ways of naming the function do the same.
+
+A reference catches a misspelt name when the program is compiled,
+under C<use strict>, which C<use v5.36> turns on, if the module is
+loaded: hence C<use My::Slow ()>.
+
+B<What can go wrong>
+
+The reference must be to a function in a module. One to a function in
+your program won't do, as no worker loads your program:
+
+    use v5.36;
+    use Ekorn::Pipeline::Workers qw(in_workers);
+
+    # A mistake: a function in the program, which no worker loads.
+    sub look_up ($name) { return "found $name" }
+
+    eval { in_workers(3, \&look_up) };
+    print $@;    # Expected the function to be a sub in a module, not the program's main::look_up: a worker is a new perl, which loads modules, not the program at ...
+
+The fix is to move it into a module, as C<My::Slow>.
+
+B<Where next>
+
+Chapter 2 sets each worker up before its
+first value.
 
 =head1 SEE ALSO
 
