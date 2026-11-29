@@ -193,6 +193,18 @@ subtest 'an error object crosses as it was' => sub {
     ok all_reaped(), 'every worker reaped';
 };
 
+subtest 'a worker\'s token is in its environment, not its command line' => sub {
+    # A command line is readable by every user of the computer, an
+    # environment only by its own (Ekorn-Pipeline's 2026-0065, D16).
+    my($seen) = Ekorn::Pipeline->new(in_workers(2, 'Work::started_with'))->(1);
+    is $seen->{argv}, [match qr( \A \d+ \z )x],
+        'only the port on the command line';
+    is $seen->{token_in_env}, 0, 'and the token taken out of %ENV once read';
+    ok !exists $ENV{EKORN_PIPELINE_WORKERS_TOKEN},
+        'never in the program\'s own';
+    ok all_reaped(), 'every worker reaped';
+};
+
 subtest 'a worker that dies hard is that value\'s error' => sub {
     like dies {
         Ekorn::Pipeline->new(in_workers(2, 'Work::exits_at_two'))->(1 .. 6)

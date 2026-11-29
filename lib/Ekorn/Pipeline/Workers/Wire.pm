@@ -9,7 +9,15 @@ package Ekorn::Pipeline::Workers::Wire;
 use Exporter qw(import);
 
 our $VERSION   = 'v0.1.0';
-our @EXPORT_OK = qw(write_frame read_frame resolve unplaced);
+our @EXPORT_OK = qw(write_frame read_frame resolve unplaced token_variable);
+
+
+# The environment variable that gives a worker its token: its
+# environment, not its command line, which every user of the computer
+# can read (Ekorn-Pipeline's 2026-0065, D16).
+sub token_variable () {
+    return 'EKORN_PIPELINE_WORKERS_TOKEN';
+}
 
 
 # A message without the places Perl added to it: Storable's own file
@@ -98,6 +106,12 @@ The next frame, or undef once the socket's closed.
 
 The code the name names, loading its module if it must; undef if
 there's none. If the module won't load, it dies with Perl's reason.
+
+=head2 token_variable
+
+    $ENV{ token_variable() } = $token;
+
+The name of the environment variable that gives a worker its token.
 
 =head2 unplaced
 

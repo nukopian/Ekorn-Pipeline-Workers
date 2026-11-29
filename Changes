@@ -26,6 +26,9 @@ Unreleased
       2026-0065, D14 and D15).
     - A module that won't load says why, with Perl's reason, rather than
       that there's no function (Ekorn-Pipeline 2026-0064, D9).
+    - A worker's token is in its environment, not its command line,
+      which every user of the computer can read, and comes from
+      /dev/urandom where there is one (Ekorn-Pipeline 2026-0065, D16).
     - A user guide, Ekorn::Pipeline::Workers::Manual::HowTo: recipes,
       each a whole program and the module it uses, tested as they stand
       on Linux, macOS and Windows (Ekorn-Pipeline 2026-0064, D7, and

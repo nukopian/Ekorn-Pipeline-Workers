@@ -7,14 +7,20 @@ use Storable         ();
 use Ekorn::Pipeline;
 use Ekorn::Pipeline::Gather        ();
 use Ekorn::Pipeline::Source        ();
-use Ekorn::Pipeline::Workers::Wire qw(write_frame read_frame resolve unplaced);
+use Ekorn::Pipeline::Workers::Wire qw(
+    write_frame read_frame resolve unplaced
+    token_variable);
 
 our $VERSION = 'v0.1.0';
 
 
 # A worker: a new perl, run as
 #
-#   perl -I... -e 'require Ekorn::Pipeline::Workers::Worker; Ekorn::Pipeline::Workers::Worker::run()' PORT TOKEN
+#   perl -I... -e 'require Ekorn::Pipeline::Workers::Worker; Ekorn::Pipeline::Workers::Worker::run()' PORT
+#
+# with its token in its environment, never on its command line, which
+# every user of the computer can read (D16). It takes the token out of
+# %ENV, so the block, and what it starts, never sees it.
 #
 # It connects to the parent, says who it is, takes its setup, loads the
 # functions it names, runs init, and says it's ready; then takes a
@@ -29,7 +35,8 @@ our $VERSION = 'v0.1.0';
 # block, before the inner run sees it, and sent back as it was, an
 # error object too, if it can be frozen (D13).
 sub run () {
-    my($port, $token) = @ARGV;
+    my($port)  = @ARGV;
+    my $token  = delete $ENV{token_variable()} // '';
     my $socket = IO::Socket::INET->new(
         PeerAddr => '127.0.0.1', PeerPort => $port,
         Proto    => 'tcp',
@@ -134,8 +141,8 @@ for callers, and it may change in any release.
 
 =head2 run
 
-What a worker runs, as the pool starts it, given the port and token on
-its command line.
+What a worker runs, as the pool starts it, given the port on its
+command line, and its token in its environment.
 
 =head1 AUTHOR
 

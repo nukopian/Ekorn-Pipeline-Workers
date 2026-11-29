@@ -5449,9 +5449,11 @@ work to a job that runs on its own, and let the handler answer at once.
 
 Each worker connects to your program on 127.0.0.1, so only programs on
 the same computer can reach it, and gives a token the program made for
-it, so a stray connection isn't taken for a worker. The token isn't a
-secret from other users on that computer, so don't send workers
-anything you'd keep from them.
+it, so no other connection is taken for a worker. The token goes to
+the worker in its environment, which only your own user, and the
+computer's administrator, can read, never on its command line, which
+every user can. So other users of the computer can't pose as a worker,
+and be sent what your workers are, such as C<init_args>.
 
 =head2 Where can I read more?
 

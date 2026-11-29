@@ -13,7 +13,9 @@ use POSIX                          ();
 use Storable                       qw(nfreeze thaw);
 use Time::HiRes                    qw(time);
 use Ekorn::Pipeline::Errors        ();
-use Ekorn::Pipeline::Workers::Wire qw(write_frame read_frame unplaced);
+use Ekorn::Pipeline::Workers::Wire qw(
+    write_frame read_frame unplaced
+    token_variable);
 
 our $VERSION = 'v0.1.0';
 
@@ -161,8 +163,9 @@ sub _dispatch ($self) {
 
 
 # Start the workers: each a new perl, given this one's @INC, which
-# connects back with a token only it was given, and is set up, init
-# run, before the first value goes. A failed init croaks here.
+# connects back with a token only it was given, in its environment, and
+# is set up, init run, before the first value goes. A failed init
+# croaks here.
 sub _start ($self) {
     my $setup = eval { nfreeze($self->{setup}) }
         // croak "in_workers can't send its init_args to a worker: " . unplaced($@);
@@ -171,7 +174,7 @@ sub _start ($self) {
         LocalPort => 0,   Proto     => 'tcp',
     ) or croak "in_workers can't listen for its workers: $!";
     my $port  = $listener->sockport;
-    my $token = join '', map { sprintf '%04x', int rand 65536 } 1 .. 8;
+    my $token = _token();
     # The worker's module is loaded by its -e code, not by -M, so that
     # what PERL5OPT asks for, which perl takes after the command line's
     # switches, such as Devel::Cover, is loaded first.
@@ -179,7 +182,7 @@ sub _start ($self) {
         $^X, (map { "-I$_" } grep { !ref } @INC),
         '-e',
         'require Ekorn::Pipeline::Workers::Worker; Ekorn::Pipeline::Workers::Worker::run()',
-        $port, $token,
+        $port,
     );
     STDOUT->flush;
     STDERR->flush;
@@ -188,12 +191,14 @@ sub _start ($self) {
     for (1 .. $self->{n}) {
         my $pid;
         if ($^O eq 'MSWin32') {
+            local $ENV{token_variable()} = $token;
             $pid = system 1, @command;
             croak "in_workers couldn't start a worker: $!" if $pid <= 0;
         }
         else {
             $pid = fork // croak "in_workers couldn't start a worker: $!";
             if ($pid == 0) {
+                local $ENV{token_variable()} = $token;
                 exec @command or POSIX::_exit(127);
             }
         }
@@ -232,6 +237,21 @@ sub _start ($self) {
         croak "in_workers' worker couldn't be set up: $error";
     }
     return;
+}
+
+
+# A token for the workers to give back: 16 bytes from /dev/urandom,
+# where there is one, as rand isn't made to be unguessable; rand where
+# there isn't, as on Windows, where the token's being in the worker's
+# environment, which only its own user can read, is what keeps it
+# (D16).
+sub _token () {
+    if (open my $random, '<:raw', '/dev/urandom') {
+        my $read = read $random, my $bytes, 16;
+        close $random;
+        return unpack 'H*', $bytes if ($read // 0) == 16;
+    }
+    return join '', map { sprintf '%04x', int rand 65536 } 1 .. 8;
 }
 
 

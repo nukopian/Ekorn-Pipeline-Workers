@@ -33,6 +33,15 @@ sub stop_at_four ($x) { return $x == 4 ? Stop('last') : $x }
 
 sub exits_at_two ($x) { CORE::exit(3) if $x == 2; return $x }
 
+# What a worker was started with: its command line's arguments after
+# the -e code, and whether its token is still in its environment.
+sub started_with ($x) {
+    return {
+        argv         => [@ARGV],
+        token_in_env => exists $ENV{EKORN_PIPELINE_WORKERS_TOKEN} ? 1 : 0,
+    };
+}
+
 # Errors that are objects: a hash, an object of a class both sides
 # load, and one holding a handle, which Storable can't freeze.
 sub dies_with_hash ($x) { die {code => 42, value => $x} }
