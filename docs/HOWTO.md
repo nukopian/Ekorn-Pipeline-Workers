@@ -58,6 +58,7 @@ Which one fits depends on what each value's work waits for:
 - [10. Whole problems, start to finish](#10-whole-problems-start-to-finish)
 - [11. Limits, and every message explained](#11-limits-and-every-message-explained)
 - [12. Questions you may have](#12-questions-you-may-have)
+- [Appendix: what writing this guide proved, and found](#appendix-what-writing-this-guide-proved-and-found)
 
 ## Before you start: workers, modules and copies
 
@@ -5391,3 +5392,92 @@ anything you'd keep from them.
   that take stages.
 - Ekorn::Pipeline::Futures' guide, Ekorn::Pipeline::Futures::Manual::HowTo,
   covers the other kind of waiting.
+- The appendix, next, matches each of the stages' promises to the
+  recipes that show it.
+
+## Appendix: what writing this guide proved, and found
+
+Every program in this guide is a test. Each runs as it stands, alone,
+with the modules it saves beside it, on Linux, macOS and Windows, on
+every change to the module, and must print exactly what it says it
+prints. So, taken together, the recipes check the stages' promises from
+a reader's side, with real databases, files and Ekorn's own parts.
+Writing them also found things that needed changing, and traps that a
+reader can still fall into.
+
+### What the recipes prove
+
+| What the stages promise | Recipes that show it |
+|---|---|
+| Each worker is a process of its own, never the program | [A worker is another process](#a-worker-is-another-process), [Run three slow jobs at once](#run-three-slow-jobs-at-once) |
+| A worker is a new perl, with nothing of the program's but what it's sent | [A worker is a new perl, not a copy of yours](#a-worker-is-a-new-perl-not-a-copy-of-yours) |
+| What crosses is a copy, and what can't be copied is refused, naming the value | [What a worker is given is a copy](#what-a-worker-is-given-is-a-copy), [Give several results, or none](#give-several-results-or-none) |
+| Up to the number given work at once, and no more | [See the time it saves](#see-the-time-it-saves), [Choose how many workers](#choose-how-many-workers) |
+| `in_workers` gives results in the order the values came | [Get the results in the order the values came](#get-the-results-in-the-order-the-values-came) |
+| `in_workers_as_ready` gives each result as soon as it's back | [Get each result as soon as it's ready](#get-each-result-as-soon-as-its-ready) |
+| `init` runs once in each worker, `done` as it leaves, and a failed `init` fails the run | [chapter 2](#2-setting-each-worker-up) |
+| A worker connects to a database for itself, in `init`, and the program writes on its own | [chapter 3](#3-databases-with-dbixsquirrel) |
+| `once_per` looks each key up once, and sends only the key | [chapter 4](#4-look-each-key-up-once-with-once_per) |
+| Each result knows the value it came from | [Know which value each result came from](#know-which-value-each-result-came-from) |
+| A failure takes its turn, after the results before it | [See a failure stop the run, in its turn](#see-a-failure-stop-the-run-in-its-turn) |
+| An error object is passed on as it was | [Catch an error object by its class](#catch-an-error-object-by-its-class) |
+| A stop takes its turn, with its values | [Stop the run from inside the function](#stop-the-run-from-inside-the-function) |
+| A stop after the stage ends the workers | [Stop after the first few, and end the rest](#stop-after-the-first-few-and-end-the-rest) |
+| A worker that dies is an error naming its value | [Know when a worker dies](#know-when-a-worker-dies) |
+| A failure met in the flush loses the results taken with it | [Know what a failure at the end costs](#know-what-a-failure-at-the-end-costs) |
+| Workers start at a run's first value, so an empty run starts none, and end with the run | [See that an empty run starts nothing](#see-that-an-empty-run-starts-nothing), [Run once over many values, not once a value](#run-once-over-many-values-not-once-a-value) |
+| Work for the CPU runs on several cores | [Crunch numbers on several cores](#crunch-numbers-on-several-cores), [One problem, three ways](#one-problem-three-ways-an-ordinary-stage-futures-and-workers) |
+| The stages are stages like any other, beside all of Ekorn's parts, and Futures' | chapters 5, 9 and 10: sources, stages, sinks, iterators, named pipelines, pipelines as stages, feeds, and Futures feeding Workers |
+| Each mistake is refused with a message saying what to do | [Every message the stages give](#every-message-the-stages-give) |
+
+### What writing them found
+
+Some of what the recipes found changed the module before it was ever
+released:
+
+- **The stages are exported by default,** as Ekorn::Pipeline::Futures'
+  are. This guide still names what each program uses.
+- **An error object crosses as it was.** A worker used to send every
+  error as its message, so an exception class's object reached the
+  program as `HASH(0x...)`, and couldn't be caught by its class.
+- **The messages say "the function",** not "block", a word this guide
+  doesn't use for it, and count values from 1, as Ekorn counts stages
+  and results.
+- **The messages leave out Storable's own file and line,** which told
+  you nothing you could act on.
+- **A module that won't load says why.** A program that left out its
+  `use lib` was told there was no such function, when the trouble was
+  that perl couldn't find the module.
+
+Others are traps that remain, as they come from Perl, or from what a
+worker is. Each has a recipe:
+
+- **Perl's own `sleep` takes whole seconds,** so `sleep 0.2` doesn't
+  wait at all. `use Time::HiRes qw(sleep)` gives one that takes
+  fractions, as the recipes that nap for less than a second do.
+- **A block of code can't be the work,** as no worker can reach your
+  program. Put it in a function in a module, as
+  [A worker is a new perl, not a copy of yours](#a-worker-is-a-new-perl-not-a-copy-of-yours)
+  shows.
+- **A setting changed in your program isn't in a worker,** which loads
+  your module afresh. Send it with `init_args`, as
+  [Give `init` what it needs](#give-init-what-it-needs-with-init_args)
+  does.
+- **A DBIx::Squirrel row object has no methods in a worker,** as its
+  class is made by the query, in your program. Send rows as hashes, as
+  [Send rows as hashes, not objects](#send-rows-as-hashes-not-objects)
+  does.
+- **A failure near the end can take results with it.** Catch failures
+  in the function, as
+  [Keep going: turn each failure into a result](#keep-going-turn-each-failure-into-a-result)
+  does.
+- **What a worker prints can come out late,** mixed with your
+  program's. Give back what you'd print, and print it in your program,
+  as [Know when a worker dies](#know-when-a-worker-dies) says.
+- **Work that takes microseconds is slower in workers.** Batch it, as
+  [Batch small work](#batch-small-work-so-each-crossing-carries-more)
+  does, or use an ordinary stage.
+
+The whole account, with each decision taken and why, is in
+Ekorn-Pipeline's change record for these stages,
+[2026-0065](https://github.com/nukopian/Ekorn-Pipeline/blob/develop/docs/changes/2026-0065-mce-worker-stages.md).

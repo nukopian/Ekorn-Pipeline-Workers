@@ -123,6 +123,10 @@ L<11. Limits, and every message explained|/"11. Limits, and every message explai
 
 L<12. Questions you may have|/"12. Questions you may have">
 
+=item *
+
+L<Appendix: what writing this guide proved, and found|/"Appendix: what writing this guide proved, and found">
+
 =back
 
 =head1 Before you start: workers, modules and copies
@@ -5470,7 +5474,202 @@ that take stages.
 Ekorn::Pipeline::Futures' guide, Ekorn::Pipeline::Futures::Manual::HowTo,
 covers the other kind of waiting.
 
+=item *
+
+The appendix, next, matches each of the stages' promises to the
+recipes that show it.
+
 =back
+
+=head1 Appendix: what writing this guide proved, and found
+
+Every program in this guide is a test. Each runs as it stands, alone,
+with the modules it saves beside it, on Linux, macOS and Windows, on
+every change to the module, and must print exactly what it says it
+prints. So, taken together, the recipes check the stages' promises from
+a reader's side, with real databases, files and Ekorn's own parts.
+Writing them also found things that needed changing, and traps that a
+reader can still fall into.
+
+=head2 What the recipes prove
+
+=over 4
+
+=item Each worker is a process of its own, never the program
+
+L<A worker is another process|/"A worker is another process">, L<Run three slow jobs at once|/"Run three slow jobs at once">
+
+=item A worker is a new perl, with nothing of the program's but what it's sent
+
+L<A worker is a new perl, not a copy of yours|/"A worker is a new perl, not a copy of yours">
+
+=item What crosses is a copy, and what can't be copied is refused, naming the value
+
+L<What a worker is given is a copy|/"What a worker is given is a copy">, L<Give several results, or none|/"Give several results, or none">
+
+=item Up to the number given work at once, and no more
+
+L<See the time it saves|/"See the time it saves">, L<Choose how many workers|/"Choose how many workers">
+
+=item C<in_workers> gives results in the order the values came
+
+L<Get the results in the order the values came|/"Get the results in the order the values came">
+
+=item C<in_workers_as_ready> gives each result as soon as it's back
+
+L<Get each result as soon as it's ready|/"Get each result as soon as it's ready">
+
+=item C<init> runs once in each worker, C<done> as it leaves, and a failed C<init> fails the run
+
+L<chapter 2|/"2. Setting each worker up">
+
+=item A worker connects to a database for itself, in C<init>, and the program writes on its own
+
+L<chapter 3|/"3. Databases, with DBIx::Squirrel">
+
+=item C<once_per> looks each key up once, and sends only the key
+
+L<chapter 4|/"4. Look each key up once, with once_per">
+
+=item Each result knows the value it came from
+
+L<Know which value each result came from|/"Know which value each result came from">
+
+=item A failure takes its turn, after the results before it
+
+L<See a failure stop the run, in its turn|/"See a failure stop the run, in its turn">
+
+=item An error object is passed on as it was
+
+L<Catch an error object by its class|/"Catch an error object by its class">
+
+=item A stop takes its turn, with its values
+
+L<Stop the run from inside the function|/"Stop the run from inside the function">
+
+=item A stop after the stage ends the workers
+
+L<Stop after the first few, and end the rest|/"Stop after the first few, and end the rest">
+
+=item A worker that dies is an error naming its value
+
+L<Know when a worker dies|/"Know when a worker dies">
+
+=item A failure met in the flush loses the results taken with it
+
+L<Know what a failure at the end costs|/"Know what a failure at the end costs">
+
+=item Workers start at a run's first value, so an empty run starts none, and end with the run
+
+L<See that an empty run starts nothing|/"See that an empty run starts nothing">, L<Run once over many values, not once a value|/"Run once over many values, not once a value">
+
+=item Work for the CPU runs on several cores
+
+L<Crunch numbers on several cores|/"Crunch numbers on several cores">, L<One problem, three ways|/"One problem, three ways: an ordinary stage, Futures and Workers">
+
+=item The stages are stages like any other, beside all of Ekorn's parts, and Futures'
+
+chapters 5, 9 and 10: sources, stages, sinks, iterators, named pipelines, pipelines as stages, feeds, and Futures feeding Workers
+
+=item Each mistake is refused with a message saying what to do
+
+L<Every message the stages give|/"Every message the stages give">
+
+=back
+
+=head2 What writing them found
+
+Some of what the recipes found changed the module before it was ever
+released:
+
+=over 4
+
+=item *
+
+B<The stages are exported by default,> as Ekorn::Pipeline::Futures'
+are. This guide still names what each program uses.
+
+=item *
+
+B<An error object crosses as it was.> A worker used to send every
+error as its message, so an exception class's object reached the
+program as C<HASH(0x...)>, and couldn't be caught by its class.
+
+=item *
+
+B<The messages say "the function",> not "block", a word this guide
+doesn't use for it, and count values from 1, as Ekorn counts stages
+and results.
+
+=item *
+
+B<The messages leave out Storable's own file and line,> which told
+you nothing you could act on.
+
+=item *
+
+B<A module that won't load says why.> A program that left out its
+C<use lib> was told there was no such function, when the trouble was
+that perl couldn't find the module.
+
+=back
+
+Others are traps that remain, as they come from Perl, or from what a
+worker is. Each has a recipe:
+
+=over 4
+
+=item *
+
+**Perl's own C<sleep> takes whole seconds,** so C<sleep 0.2> doesn't
+wait at all. C<use Time::HiRes qw(sleep)> gives one that takes
+fractions, as the recipes that nap for less than a second do.
+
+=item *
+
+B<A block of code can't be the work,> as no worker can reach your
+program. Put it in a function in a module, as
+L<A worker is a new perl, not a copy of yours|/"A worker is a new perl, not a copy of yours">
+shows.
+
+=item *
+
+B<A setting changed in your program isn't in a worker,> which loads
+your module afresh. Send it with C<init_args>, as
+L<Give C<init> what it needs|/"Give init what it needs, with init_args">
+does.
+
+=item *
+
+B<A DBIx::Squirrel row object has no methods in a worker,> as its
+class is made by the query, in your program. Send rows as hashes, as
+L<Send rows as hashes, not objects|/"Send rows as hashes, not objects">
+does.
+
+=item *
+
+B<A failure near the end can take results with it.> Catch failures
+in the function, as
+L<Keep going: turn each failure into a result|/"Keep going: turn each failure into a result">
+does.
+
+=item *
+
+B<What a worker prints can come out late,> mixed with your
+program's. Give back what you'd print, and print it in your program,
+as L<Know when a worker dies|/"Know when a worker dies"> says.
+
+=item *
+
+B<Work that takes microseconds is slower in workers.> Batch it, as
+L<Batch small work|/"Batch small work, so each crossing carries more">
+does, or use an ordinary stage.
+
+=back
+
+The whole account, with each decision taken and why, is in
+Ekorn-Pipeline's change record for these stages,
+L<2026-0065|https://github.com/nukopian/Ekorn-Pipeline/blob/develop/docs/changes/2026-0065-mce-worker-stages.md>.
 
 =head1 SEE ALSO
 
