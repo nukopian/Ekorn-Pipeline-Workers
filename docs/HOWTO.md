@@ -5280,4 +5280,4 @@ has these messages under DIAGNOSTICS.
 
 **Where next**
 
-Chapter 12 answers the questions people ask first.
+Chapter 12 answers questions you may have.

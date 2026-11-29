@@ -5333,7 +5333,7 @@ has these messages under DIAGNOSTICS.
 
 B<Where next>
 
-Chapter 12 answers the questions people ask first.
+Chapter 12 answers questions you may have.
 
 =head1 SEE ALSO
 
