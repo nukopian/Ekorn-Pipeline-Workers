@@ -85,9 +85,10 @@ distribution's name in place of Ekorn-Pipeline's. What differs:
   dist` gather the files `git ls-files` lists, so a new test or module
   isn't in the tarball, nor in `META.json`'s view, until it's committed,
   or at least added: commit, then build, then read the tarball.
-- **`minil build` points the README's CI badge at the branch it's run
-  on,** `develop` usually. Put it back to `branch=main`, as the
-  published README shows the release's, before committing `README.md`.
+- **`minil build` points the README's CI badge at GitHub's default
+  branch,** `main` since 2026-11-30, and `develop` before. If GitHub
+  can't be reached it writes `master`: put it back to `branch=main`
+  before committing `README.md`.
 
 - **`main` is protected by a ruleset,** not by the classic branch
   protection Ekorn-Pipeline's `main` has, as 2026-0065's D9 says. Its rules

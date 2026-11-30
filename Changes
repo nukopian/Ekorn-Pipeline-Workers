@@ -2,8 +2,13 @@ Revision history for Ekorn-Pipeline-Workers
 
 Unreleased
 
-    B, a core module, is listed among the requirements, and bold around
-    code reads as bold in the manuals.
+v0.1.1 2026-11-30
+
+    B is listed among the requirements, and bold around code is bold.
+
+    No code changes. B, a core module, is in the cpanfile
+    (Ekorn-Pipeline 2026-0065's D21), and bold around code in the
+    manuals reads as bold on MetaCPAN (Ekorn-Pipeline 2026-0069).
 
     - cpanfile lists B, which the check of a function's module uses
       (Ekorn-Pipeline 2026-0065, D21), beside the other core modules it
