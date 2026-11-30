@@ -2,11 +2,16 @@ Revision history for Ekorn-Pipeline-Workers
 
 Unreleased
 
-    B, a core module, is listed among the requirements.
+    B, a core module, is listed among the requirements, and bold around
+    code reads as bold in the manuals.
 
     - cpanfile lists B, which the check of a function's module uses
       (Ekorn-Pipeline 2026-0065, D21), beside the other core modules it
       lists.
+    - In the manuals' POD, and so on MetaCPAN, bold that starts or ends
+      with code, or has it within, is bold, rather than left with its
+      asterisks, or the text between two such bolds made bold instead
+      (Ekorn-Pipeline 2026-0069).
 
 v0.1.0 2026-11-29
 

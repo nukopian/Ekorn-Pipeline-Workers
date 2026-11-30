@@ -2012,7 +2012,7 @@ value: here C<My::Country::of>, given "Abba" or "Blur".
 
 =item 4.
 
-**C<join>,** a code reference, given each value and its key's answer,
+B<C<join>,> a code reference, given each value and its key's answer,
 which makes what the stage passes on. It runs in your program too.
 
 =back
@@ -5737,7 +5737,7 @@ worker is. Each has a recipe:
 
 =item *
 
-**Perl's own C<sleep> takes whole seconds,** so C<sleep 0.2> doesn't
+B<Perl's own C<sleep> takes whole seconds,> so C<sleep 0.2> doesn't
 wait at all. C<use Time::HiRes qw(sleep)> gives one that takes
 fractions, as the recipes that nap for less than a second do.
 
