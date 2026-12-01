@@ -3813,8 +3813,9 @@ say for @counts;
 # 19618 primes below 220000
 # 21221 primes below 240000
 # 22837 primes below 260000
-say '2 workers were faster: ', ($took{2} < $took{1} ? 'yes' : 'no');
-# 2 workers were faster: yes
+printf "%d at a time: %.1f seconds\n", $_, $took{$_} for 1, 2;
+# 1 at a time: ... seconds
+# 2 at a time: ... seconds
 ```
 
 **How it works**
@@ -3822,7 +3823,8 @@ say '2 workers were faster: ', ($took{2} < $took{1} ? 'yes' : 'no');
 With one worker, the four counts run one after another, on one core,
 as they would without workers. With two, two run at once, each on a
 core of its own, and the whole takes about half as long, plus the
-workers' start.
+workers' start, if two cores are free. The last two lines say how long
+each took on your computer, in place of the `...` here.
 
 This is where workers differ most from Ekorn::Pipeline::Futures. A
 Future lets one perl wait on many things at once, but it can't make
@@ -4874,8 +4876,8 @@ say for $pipeline->(1 .. 4);
 # page 2: 19618 primes
 # page 3: 20437 primes
 # page 4: 21221 primes
-say 'faster than one at a time: ', (time - $started < 4 ? 'yes' : 'no');
-# faster than one at a time: yes
+printf "all in %.1f seconds\n", time - $started;
+# all in ... seconds
 ```
 
 **How it works**
@@ -4886,7 +4888,9 @@ second for all four. Each page it gives goes on to
 `in_workers(2, ...)`, which counts on two cores at once.
 
 One at a time, it would take four seconds of fetching, then the
-counting. Here the fetching takes one, and the counting is shared.
+counting. Here the fetching takes one, and the counting is shared. The
+last line says how long it all took on your computer, in place of the
+`...` here.
 
 Each half is written the way its stage needs: the fetch as an
 `async sub` in the program, as Ekorn::Pipeline::Futures has it, and

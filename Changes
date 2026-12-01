@@ -2,6 +2,13 @@ Revision history for Ekorn-Pipeline-Workers
 
 Unreleased
 
+    Two of the how-to's recipes print how long they took.
+
+    - The how-to's "Crunch numbers on several cores" and "Fetch, then
+      compute" print the times they took, rather than whether they were
+      faster, which a busy computer can make untrue (Ekorn-Pipeline
+      2026-0070).
+
 v0.1.1 2026-11-30
 
     B is listed among the requirements, and bold around code is bold.
