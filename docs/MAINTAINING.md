@@ -58,29 +58,8 @@ distribution's name in place of Ekorn-Pipeline's. What differs:
   this distribution's own, which Futures copies; a change to either
   goes to its copy too. A PDF of either, for reading, is
   `scripts/readme-pdf.sh docs/HOWTO.md` or `docs/REFERENCE.md`.
-- **The recipes need Ekorn::Pipeline::Futures,** which isn't on CPAN
-  until its first release, so `cpanfile` doesn't name it yet, and CI
-  installs it from its git `develop` (2026-0065's D11). Into a library,
-  from its working copy beside this one, leaving no `blib/` there, as
-  its `scripts/coverage` refuses to run with one:
-
-  ```sh
-  perlbrew exec --with perl-5.36.3@ekorn-pipeline-workers cpanm -n ../Ekorn-Pipeline-Futures
-  rm -rf ../Ekorn-Pipeline-Futures/blib ../Ekorn-Pipeline-Futures/Build ../Ekorn-Pipeline-Futures/_build_params
-  ```
-
-  Once it's on CPAN, `cpanfile` requires it on develop, and CI's step
-  goes.
-- **Installed in other libraries:** Iain had the distribution installed
-  in the `ekorn-pipeline` and `dbix-squirrel-2` libraries, from this
-  working copy, before its first release. Until then, install it there
-  again after a change, from a clean, committed working copy, and tell DBIx-Squirrel's session:
-
-  ```sh
-  perlbrew exec --with perl-5.36.3@dbix-squirrel-2 cpanm -n --reinstall .
-  ```
-
-
+- **The recipes need Ekorn::Pipeline::Futures,** so `cpanfile` requires
+  it on develop, from CPAN (2026-0065's D11).
 - **Minilla builds from what git tracks.** `minil build` and `minil
   dist` gather the files `git ls-files` lists, so a new test or module
   isn't in the tarball, nor in `META.json`'s view, until it's committed,

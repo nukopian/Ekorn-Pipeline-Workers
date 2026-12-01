@@ -103,10 +103,9 @@ jobs:
   # as it stands, with the modules it saves beside it, on Linux, macOS
   # and Windows, as the how-to promises its readers (Ekorn-Pipeline's
   # 2026-0064, D7, and 2026-0065, D10). The job keeps its name, which
-  # main's ruleset requires. What the recipes use is the cpanfile's develop requires, less
-  # what only maintainers need, and Ekorn::Pipeline::Futures, from its
-  # git develop until it's on CPAN (2026-0065's D11). Strawberry Perl on
-  # Windows, and Git told not to turn LF into CRLF, as in the windows
+  # main's ruleset requires. What the recipes use is the cpanfile's
+  # develop requires, less what only maintainers need. Strawberry Perl
+  # on Windows, and Git told not to turn LF into CRLF, as in the windows
   # job.
   howto:
     name: how-to (${{ matrix.os }})
@@ -126,14 +125,7 @@ jobs:
           perl-version: "5.36"
           distribution: ${{ runner.os == 'Windows' && 'strawberry' || 'default' }}
           install-modules-with: cpanm
-          install-modules: DBIx::Squirrel DBD::SQLite Future::AsyncAwait IO::Async
-      # Futures requires Ekorn v0.5.1, which cpanmetadb's lookup of a
-      # range didn't find the day it was released, so it's installed by
-      # its path, which needs no index, first; into local/, where the
-      # action installs, and which comes first in PERL5LIB.
-      - name: Ekorn::Pipeline::Futures, from git
-        timeout-minutes: 10
-        run: cpanm -n -L local CPANIC/Ekorn-Pipeline-v0.5.1.tar.gz https://github.com/nukopian/Ekorn-Pipeline-Futures.git@develop
+          install-modules: Ekorn::Pipeline::Futures DBIx::Squirrel DBD::SQLite Future::AsyncAwait IO::Async
       - name: prove
         timeout-minutes: 15
         run: prove -l xt/howto.t xt/examples.t xt/manuals.t
@@ -162,8 +154,7 @@ jobs:
   # The tests under Devel::Cover, on Perl 5.36, the floor, failing if the
   # coverage of lib/ falls below the floors in scripts/coverage, the
   # workers' own included; and xt/: the POD's spelling, as Minilla's
-  # release test checks it, the manuals and the how-to, which needs
-  # Ekorn::Pipeline::Futures from git, as the howto job does.
+  # release test checks it, the manuals and the how-to.
   coverage:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -174,13 +165,6 @@ jobs:
           perl-version: "5.36"
           install-modules-with: cpanm
           install-modules-args: --with-develop
-      # Futures requires Ekorn v0.5.1, which cpanmetadb's lookup of a
-      # range didn't find the day it was released, so it's installed by
-      # its path, which needs no index, first; into local/, where the
-      # action installs, and which comes first in PERL5LIB.
-      - name: Ekorn::Pipeline::Futures, from git
-        timeout-minutes: 10
-        run: cpanm -n -L local CPANIC/Ekorn-Pipeline-v0.5.1.tar.gz https://github.com/nukopian/Ekorn-Pipeline-Futures.git@develop
       - name: coverage
         run: scripts/coverage
       - name: the POD's spelling, as Minilla's release test checks it, the manuals and the how-to

@@ -36,6 +36,7 @@
             "DBD::SQLite" : "0",
             "DBIx::Squirrel" : "0",
             "Devel::Cover" : "0",
+            "Ekorn::Pipeline::Futures" : "0",
             "Future::AsyncAwait" : "0",
             "IO::Async" : "0",
             "JSON::PP" : "4.18",
